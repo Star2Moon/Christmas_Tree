@@ -68,7 +68,7 @@ interface SinglePolaroidProps {
 const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
   ({ photo, placement, busRef, theme, maxAnisotropy, registerGroup, onSelect }) => {
     const groupRef = useRef<THREE.Group>(null);
-    const photoMatRef = useRef<THREE.MeshStandardMaterial>(null);
+    const photoMatRef = useRef<THREE.MeshBasicMaterial>(null);
     const haloMeshRef = useRef<THREE.Mesh>(null);
     const haloMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
@@ -185,7 +185,9 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
         grp.renderOrder = fm > 0.12 ? 20 : 0;
 
         if (photoMatRef.current) {
-          photoMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(0.36, 0.54, smoothFm);
+          // Pure neutral 1.0 original brightness when zoomed up close (zero color shift)
+          const neutralLuma = THREE.MathUtils.lerp(0.92, 1.0, smoothFm);
+          photoMatRef.current.color.setRGB(neutralLuma, neutralLuma, neutralLuma);
         }
         if (haloMeshRef.current && haloMatRef.current) {
           haloMeshRef.current.visible = true;
@@ -198,7 +200,8 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
         grp.renderOrder = 0;
 
         if (photoMatRef.current) {
-          photoMatRef.current.emissiveIntensity = 0.36;
+          const neutralLuma = hoveredRef.current ? 1.0 : 0.92;
+          photoMatRef.current.color.setRGB(neutralLuma, neutralLuma, neutralLuma);
         }
         if (haloMeshRef.current && haloMeshRef.current.visible) {
           haloMeshRef.current.visible = false;
@@ -259,27 +262,23 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
           />
         </mesh>
 
-        {/* 2. Front crisp photo surface with keyed material recompilation & gentle self-lit fill */}
+        {/* 2. Front crisp photo surface: 100% original colors (no lighting tint, no fog, no tone-map filter) */}
         <mesh geometry={PHOTO_GEO} position={[0, 0, 0.005]}>
           {texture ? (
-            <meshStandardMaterial
+            <meshBasicMaterial
               ref={photoMatRef}
               key={`photo-${texture.uuid}`}
-              color="#ffffff"
+              color="#ebebeb"
               map={texture}
-              emissive="#ffffff"
-              emissiveMap={texture}
-              emissiveIntensity={0.36}
-              roughness={0.55}
-              metalness={0.02}
-              envMapIntensity={0.32}
+              toneMapped={false}
+              fog={false}
             />
           ) : (
-            <meshStandardMaterial
+            <meshBasicMaterial
               key="photo-placeholder"
-              color={theme.polaroid.frameTint}
-              roughness={0.55}
-              metalness={0.04}
+              color="#f8f6f2"
+              toneMapped={false}
+              fog={false}
             />
           )}
         </mesh>

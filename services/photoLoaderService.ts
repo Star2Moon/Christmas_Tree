@@ -334,45 +334,41 @@ export const getDefaultFrozenPhotos = (): PhotoItem[] => {
 };
 
 /**
- * Generates an anisotropic, SRGB-accurate archival Ivory-Linen Museum Gallery Polaroid
- * CanvasTexture — generous crisp blank ivory margins, subtle cotton paper feel, zero text clutter.
+ * Generates an anisotropic, SRGB-accurate high-resolution archival White Polaroid
+ * CanvasTexture — pure untouched original photo pixels with zero filters or gloss overlays.
  */
 export const createPolaroidCardTexture = async (
   photo: PhotoItem,
   _index: number,
-  theme: TreeThemeConfig,
+  _theme: TreeThemeConfig,
   maxAnisotropy: number
 ): Promise<THREE.CanvasTexture> => {
-  const width = 384;
-  const height = 456;
+  const width = 768;
+  const height = 912;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
 
-  // 1. Pure Archival Warm-Ivory Matte Cotton Paper (blank classic Polaroid chin)
-  const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-  bgGrad.addColorStop(0, '#FEFCFA');
-  bgGrad.addColorStop(0.55, theme.polaroid.frameTint);
-  bgGrad.addColorStop(1, '#F5EFE8');
-  ctx.fillStyle = bgGrad;
+  // 1. Clean Pure Archival White Paper (blank classic Polaroid chin, zero color tint)
+  ctx.fillStyle = '#FCFBF9';
   ctx.fillRect(0, 0, width, height);
 
-  // Whisper-thin archival paper edge
-  ctx.strokeStyle = 'rgba(165, 145, 138, 0.18)';
-  ctx.lineWidth = 1.25;
-  ctx.strokeRect(10, 10, width - 20, height - 20);
+  // Subtle hairline outer paper margin
+  ctx.strokeStyle = 'rgba(160, 156, 152, 0.18)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(18, 18, width - 36, height - 36);
 
-  // Classic Gallery Polaroid photo window with pure generous white bottom chin (90px)
-  const padX = 24;
-  const padTop = 24;
+  // Classic Gallery Polaroid photo aperture with generous blank white bottom chin
+  const padX = 48;
+  const padTop = 48;
   const imgW = width - padX * 2;
-  const imgH = 342;
+  const imgH = 684;
 
-  ctx.fillStyle = '#19141C';
+  ctx.fillStyle = '#141416';
   ctx.fillRect(padX, padTop, imgW, imgH);
 
-  // 2. Load actual photo & center-crop cleanly (object-fit: cover)
+  // 2. Draw untouched original photo (center-crop cleanly, zero filters, zero gloss)
   await new Promise<void>((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -396,18 +392,12 @@ export const createPolaroidCardTexture = async (
       }
 
       ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.beginPath();
       ctx.rect(padX, padTop, imgW, imgH);
       ctx.clip();
       ctx.drawImage(img, sx, sy, sw, sh, padX, padTop, imgW, imgH);
-
-      // Whisper-soft analog satin sheen on upper-left corner
-      const gloss = ctx.createLinearGradient(padX, padTop, padX + imgW * 0.65, padTop + imgH * 0.45);
-      gloss.addColorStop(0, 'rgba(255, 252, 248, 0.11)');
-      gloss.addColorStop(0.55, 'rgba(255, 252, 248, 0.02)');
-      gloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = gloss;
-      ctx.fillRect(padX, padTop, imgW, imgH);
       ctx.restore();
 
       resolve();
@@ -423,9 +413,9 @@ export const createPolaroidCardTexture = async (
     img.src = photo.fullUrl;
   });
 
-  // Delicate warm-taupe inset hairline around the photograph
-  ctx.strokeStyle = 'rgba(130, 110, 108, 0.22)';
-  ctx.lineWidth = 1.25;
+  // Crisp neutral 1px inset hairline around the photograph
+  ctx.strokeStyle = 'rgba(120, 120, 120, 0.16)';
+  ctx.lineWidth = 1.5;
   ctx.strokeRect(padX, padTop, imgW, imgH);
 
   const texture = new THREE.CanvasTexture(canvas);
