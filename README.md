@@ -1,11 +1,51 @@
-<div align="center">
+# Happy New Year · 3D 新年光影礼盒
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+一套支持**零配置固定照片与专属音乐**的法式奶油冬夜 3D 交互新年礼盒。只需把照片与音乐放进指定目录，即可自动切换为**纯粹新年礼盒展示版**（隐藏所有导入按钮，首次轻触画面即自动奏响专属音乐并开启低中高三频段精准烟花卡点）。
 
-  <h1>Built with AI Studio</h2>
+---
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## 三步制作你的专属成品
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+### 第 1 步：放入你的 12 张照片与音乐
+解压本项目文件夹后，将素材复制到对应目录（**无需重命名，也不用改任何代码**）：
+- **固定照片目录**：`public/photos/` —— 放入你的 12 张精选照片（支持 JPG / PNG / WebP 等常见格式；12 张会自动采用最大 0.92 倍画廊拍立得比例，纯白无字留白边框）。
+- **固定音乐目录**：`public/music/` —— 放入你的 1 首背景音乐（支持 MP3 / FLAC / WAV / M4A / OGG 格式）。
 
-</div>
+> 放入照片或音乐后，程序会在启动/打包时自动扫描目录，并自动隐藏底部控制栏的「导入照片 / 多选 / 换曲」按钮与拖拽上传层，变成纯粹的新年礼盒展示版。
+
+### 第 2 步：一键双击直接运行
+> 需提前安装一次 [Node.js LTS](https://nodejs.org/)（免费官方运行环境）。
+
+- **Windows 电脑**：直接双击根目录的 **`启动新年礼盒.bat`**
+- **Mac 电脑**：双击根目录的 **`启动新年礼盒.command`**（若提示无权限，在终端执行一次 `chmod +x 启动新年礼盒.command 打包成品网页.command` 即可）
+
+脚本会自动完成首次依赖安装、扫描你的 12 张照片与音乐、构建成品并在浏览器打开 `http://localhost:3000`（本地服务模式可保证 3D 渲染、音频频谱烟花与后台摄像头手势 100% 流畅运行）。
+
+### 第 3 步：上传 GitHub 并自动发布成在线网址（GitHub Pages）
+本项目已内置 **GitHub Pages 自动构建部署流水线**，无需手动打包：
+1. 在 GitHub 新建一个仓库（若要使用免费 GitHub Pages，仓库需设为 **Public**；若希望隐私保护可设为 **Private** 后用 Vercel 免费导入部署）。
+2. 放好你的 12 张照片与音乐后，在项目文件夹终端执行推送：
+   ```bash
+   git init
+   git add .
+   git commit -m "Happy New Year 3D Gift"
+   git branch -M main
+   git remote add origin https://github.com/你的用户名/你的仓库名.git
+   git push -u origin main
+   ```
+3. 打开你的 GitHub 仓库页面，点击 **`Settings` → 左侧 `Pages` → `Build and deployment` 下的 `Source` 选择 `GitHub Actions`**。
+4. 等待约 1 分钟（可在仓库顶部的 `Actions` 标签查看绿色完成对勾），即可直接访问你的专属 HTTPS 网址：`https://你的用户名.github.io/你的仓库名/`。
+
+### 本地打包独立静态成品（可选）
+- 双击 **`打包成品网页.bat`**（Windows）或 **`打包成品网页.command`**（Mac），或在终端运行 `npm run build`。
+- 完成后根目录会生成 **`dist/`** 成品文件夹（已包含你的 12 张照片与音乐），可直接拖到 Netlify Drop / Vercel / Cloudflare Pages，或封装为 Electron / Tauri 桌面应用。
+
+---
+
+## 交互玩法速览
+- **鼠标 / 触控**：拖拽旋转视角、滚轮缩放、点击拍立得打开高清灯箱预览（支持左右切换与幻灯片巡游）。
+- **快捷键**：`Space` 切换绽放/聚树 · `F` 燃放三连发远景烟花 · `H` 一键进入/退出纯净模式。
+- **后台静默手势**（点击底部「手势」开启，无摄像头预览画面）：
+  - 左右平移/轻挥手掌：丝滑惯性旋转圣诞树
+  - 单伸食指：将正面拍立得 3D 飞至眼前放大，左右轻挥切换上一张/下一张，收回手指平滑归位
+  - 张开五指 / 握拳：星尘绽放 / 聚合成树
