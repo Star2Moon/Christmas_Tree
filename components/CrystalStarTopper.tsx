@@ -7,282 +7,280 @@ import { TREE_BASE_Y, TREE_HEIGHT } from '../utils/geometry';
 interface CrystalStarTopperProps {
   busRef: React.MutableRefObject<AnimationBus>;
   theme: TreeThemeConfig;
-  topperStyle: TopperStyle;
+  topperStyle?: TopperStyle;
   isSoftwareGl: boolean;
 }
 
-const createStarShape = (points: number, outerRadius: number, innerRadius: number): THREE.Shape => {
-  const shape = new THREE.Shape();
-  const step = Math.PI / points;
-  for (let i = 0; i < points * 2; i++) {
-    const r = i % 2 === 0 ? outerRadius : innerRadius;
-    const angle = i * step - Math.PI / 2;
-    const x = Math.cos(angle) * r;
-    const y = Math.sin(angle) * r;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
+const flareVertexShader = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
-  shape.closePath();
-  return shape;
-};
+`;
+
+const flareFragmentShader = /* glsl */ `
+  uniform float uTime;
+  uniform float uPulse;
+  uniform float uReveal;
+  uniform vec3 uCoreColor;
+  uniform vec3 uRayColor;
+  uniform vec3 uHaloColor;
+
+  varying vec2 vUv;
+
+  void main() {
+    if (uReveal <= 0.002) discard;
+    vec2 p = (vUv - 0.5) * 2.0;
+    float d = length(p);
+    if (d > 1.0) discard;
+
+    float shimmer = 0.92 + 0.08 * sin(uTime * 3.1) + uPulse * 0.24;
+
+    // 1. Incandescent diamond core
+    float core = exp(-d * 17.5) * 2.15;
+    float innerGlow = exp(-d * 6.8) * 0.85;
+
+    // 2. Razor-fine horizontal & vertical primary optical cross-flare needles
+    float hRay = exp(-abs(p.y) * 52.0) * exp(-abs(p.x) * 3.15) * 1.42;
+    float vRay = exp(-abs(p.x) * 52.0) * exp(-abs(p.y) * 2.85) * 1.52;
+
+    // 3. Delicate shorter 45-degree secondary diamond star spikes
+    vec2 rot45 = vec2(p.x + p.y, p.y - p.x) * 0.70710678;
+    float diagA = exp(-abs(rot45.y) * 62.0) * exp(-abs(rot45.x) * 7.2) * 0.56;
+    float diagB = exp(-abs(rot45.x) * 62.0) * exp(-abs(rot45.y) * 7.2) * 0.56;
+
+    // 4. Silky warm-gold atmospheric corona
+    float corona = exp(-d * 3.4) * smoothstep(1.0, 0.15, d) * 0.36;
+
+    float rays = (hRay + vRay + diagA + diagB) * shimmer;
+    float edgeFade = smoothstep(1.0, 0.52, d);
+
+    vec3 col = uCoreColor * (core * shimmer)
+             + uRayColor * (innerGlow * shimmer + rays)
+             + uHaloColor * (corona * shimmer);
+
+    float alpha = clamp((core + innerGlow + rays + corona) * edgeFade * uReveal, 0.0, 1.0);
+    if (alpha < 0.008) discard;
+
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const apexMotesVertexShader = /* glsl */ `
+  uniform float uTime;
+  uniform float uPixelRatio;
+  uniform float uPulse;
+  uniform float uReveal;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+
+  attribute float aAngle;
+  attribute float aRadius;
+  attribute float aHeight;
+  attribute float aPhase;
+  attribute float aScale;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    float ang = aAngle + uTime * (0.45 + fract(aPhase * 2.7) * 0.35);
+    float r = aRadius * (1.0 + sin(uTime * 1.5 + aPhase * 6.0) * 0.14);
+    float y = aHeight + sin(uTime * 1.8 + aPhase * 5.0) * 0.08;
+
+    vec3 pos = vec3(cos(ang) * r, y, sin(ang) * r);
+    float twinkle = 0.5 + 0.5 * sin(uTime * 3.2 + aPhase * 12.0);
+    float glint = pow(twinkle, 2.6);
+
+    vColor = mix(uColorA, uColorB, fract(aPhase * 4.3)) * (1.05 + glint * 0.65 + uPulse * 0.35);
+    vAlpha = (0.38 + 0.58 * glint) * uReveal;
+
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    gl_PointSize = clamp(aScale * uPixelRatio * (16.0 / max(2.2, -mvPos.z)), 1.2, 5.2) * step(0.01, uReveal);
+  }
+`;
+
+const apexMotesFragmentShader = /* glsl */ `
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.008) discard;
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float core = exp(-d * 10.5);
+    gl_FragColor = vec4(vColor, core * vAlpha);
+  }
+`;
+
+const _cCore = new THREE.Color();
+const _cRay = new THREE.Color();
+const _cHalo = new THREE.Color();
+const _tmpQuat = new THREE.Quaternion();
 
 /**
- * Sculpted iconic 100,000-Volt ("十万伏特") frosted crystal lightning bolt silhouette.
+ * Radiant Warm-White Optical Cross-Flare Star Topper:
+ * Ignites dramatically right as the opening spiral comet arrives at the summit!
  */
-const createLightningBoltShape = (): THREE.Shape => {
-  const s = new THREE.Shape();
-  s.moveTo(0.18, 1.18);
-  s.lineTo(-0.56, 0.08);
-  s.lineTo(-0.04, 0.08);
-  s.lineTo(-0.34, -1.16);
-  s.lineTo(0.58, -0.02);
-  s.lineTo(0.06, -0.02);
-  s.closePath();
-  return s;
-};
-
-/**
- * Dual-Mode Refined Frosted-Satin Concert Topper:
- * - 'lightning': Sculpted frosted 100,000V crystal lightning bolt with pearl starburst & slender rings
- * - 'star': Arendelle 8-point frosted crystal star with soft pearl core & slender rings
- */
-export const CrystalStarTopper: React.FC<CrystalStarTopperProps> = ({
-  busRef,
-  theme,
-  topperStyle,
-  isSoftwareGl,
-}) => {
+export const CrystalStarTopper: React.FC<CrystalStarTopperProps> = ({ busRef, theme }) => {
   const groupRef = useRef<THREE.Group>(null);
-  const innerRingRef = useRef<THREE.Mesh>(null);
-  const outerRingRef = useRef<THREE.Mesh>(null);
-  const crownGroupRef = useRef<THREE.Group>(null);
+  const flareMeshRef = useRef<THREE.Mesh>(null);
+  const flareMatRef = useRef<THREE.ShaderMaterial>(null);
+  const motesMatRef = useRef<THREE.ShaderMaterial>(null);
   const pointLightRef = useRef<THREE.PointLight>(null);
 
-  const { primaryStarGeo, secondaryStarGeo, lightningGeo } = useMemo(() => {
-    const mainShape = createStarShape(4, 1.02, 0.24);
-    const mainGeo = new THREE.ExtrudeGeometry(mainShape, {
-      depth: 0.14,
-      bevelEnabled: true,
-      bevelThickness: 0.09,
-      bevelSize: 0.055,
-      bevelSegments: 3,
-    });
-    mainGeo.center();
+  const flareUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uPulse: { value: 0 },
+      uReveal: { value: 0 },
+      uCoreColor: { value: new THREE.Color(theme.star.core) },
+      uRayColor: { value: new THREE.Color(theme.star.crystal) },
+      uHaloColor: { value: new THREE.Color(theme.star.halo) },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
-    const subShape = createStarShape(4, 0.7, 0.17);
-    const subGeo = new THREE.ExtrudeGeometry(subShape, {
-      depth: 0.08,
-      bevelEnabled: true,
-      bevelThickness: 0.055,
-      bevelSize: 0.038,
-      bevelSegments: 3,
-    });
-    subGeo.center();
+  const motesGeo = useMemo(() => {
+    const count = 52;
+    const positions = new Float32Array(count * 3);
+    const angles = new Float32Array(count);
+    const radii = new Float32Array(count);
+    const heights = new Float32Array(count);
+    const phases = new Float32Array(count);
+    const scales = new Float32Array(count);
 
-    const boltShape = createLightningBoltShape();
-    const boltGeo = new THREE.ExtrudeGeometry(boltShape, {
-      depth: 0.15,
-      bevelEnabled: true,
-      bevelThickness: 0.085,
-      bevelSize: 0.05,
-      bevelSegments: 3,
-    });
-    boltGeo.center();
+    for (let i = 0; i < count; i++) {
+      angles[i] = Math.random() * Math.PI * 2;
+      radii[i] = 0.16 + Math.pow(Math.random(), 0.8) * 0.92;
+      heights[i] = (Math.random() - 0.5) * 0.95;
+      phases[i] = Math.random();
+      scales[i] = 1.0 + Math.random() * 1.9;
+    }
 
-    return { primaryStarGeo: mainGeo, secondaryStarGeo: subGeo, lightningGeo: boltGeo };
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aAngle', new THREE.BufferAttribute(angles, 1));
+    geo.setAttribute('aRadius', new THREE.BufferAttribute(radii, 1));
+    geo.setAttribute('aHeight', new THREE.BufferAttribute(heights, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    geo.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+    return geo;
   }, []);
+
+  const motesUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uPixelRatio: { value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio, 2) : 1 },
+      uPulse: { value: 0 },
+      uReveal: { value: 0 },
+      uColorA: { value: new THREE.Color(theme.star.core) },
+      uColorB: { value: new THREE.Color(theme.star.halo) },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
   useEffect(() => {
     return () => {
-      primaryStarGeo.dispose();
-      secondaryStarGeo.dispose();
-      lightningGeo.dispose();
+      motesGeo.dispose();
     };
-  }, [primaryStarGeo, secondaryStarGeo, lightningGeo]);
+  }, [motesGeo]);
 
-  const apexY = TREE_BASE_Y + TREE_HEIGHT + 0.52;
+  const apexY = TREE_BASE_Y + TREE_HEIGHT + 0.34;
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock, camera, gl }, delta) => {
     const t = clock.getElapsedTime();
-    const { progress, audioBass, audioEnergy } = busRef.current;
+    const { growthProgress, progress, audioHigh, audioBass, audioEnergy } = busRef.current;
     const eased = 1 - Math.pow(1 - progress, 3);
+    const blend = 1 - Math.exp(-4.5 * delta);
+
+    // Star ignites right as the ascending spiral comet reaches the summit (growthProgress 0.85 -> 0.99)
+    const starReveal = THREE.MathUtils.smoothstep(growthProgress, 0.85, 0.99);
+    const ignitionBloom =
+      growthProgress < 0.999
+        ? Math.exp(-Math.pow((growthProgress - 0.94) * 22.0, 2.0)) * 0.95
+        : 0;
+
+    const pulse = Math.min(1.4, audioHigh * 0.7 + audioBass * 0.45 + audioEnergy * 0.35 + ignitionBloom);
 
     if (groupRef.current) {
-      const y = THREE.MathUtils.lerp(apexY + 3.0, apexY, eased) + Math.sin(t * 1.45) * 0.065;
+      const y = THREE.MathUtils.lerp(apexY + 2.8, apexY, eased) + Math.sin(t * 1.4) * 0.04;
       groupRef.current.position.set(0, y, 0);
-      const audioBoost = 1 + audioBass * 0.08;
-      const scale = 0.86 * (0.76 + 0.24 * eased) * audioBoost;
+      const scale =
+        (0.72 + 0.28 * eased) *
+        (0.45 + 0.55 * starReveal) *
+        (1.0 + pulse * 0.16 + ignitionBloom * 0.22);
       groupRef.current.scale.setScalar(scale);
     }
 
-    if (crownGroupRef.current) {
-      crownGroupRef.current.rotation.y = t * (0.24 + audioEnergy * 0.12);
+    if (flareMeshRef.current && flareMeshRef.current.parent) {
+      flareMeshRef.current.quaternion.copy(camera.quaternion);
+      const parentWorldQuat = flareMeshRef.current.parent.getWorldQuaternion(_tmpQuat);
+      flareMeshRef.current.quaternion.premultiply(parentWorldQuat.invert());
     }
 
-    if (innerRingRef.current) {
-      innerRingRef.current.rotation.x = Math.PI * 0.35 + Math.sin(t * 0.45) * 0.12;
-      innerRingRef.current.rotation.y = t * 0.36;
+    _cCore.set(theme.star.core);
+    _cRay.set(theme.star.crystal);
+    _cHalo.set(theme.star.halo);
+
+    if (flareMatRef.current) {
+      const u = flareMatRef.current.uniforms;
+      u.uTime.value = t;
+      u.uPulse.value = pulse;
+      u.uReveal.value = starReveal;
+      u.uCoreColor.value.lerp(_cCore, blend);
+      u.uRayColor.value.lerp(_cRay, blend);
+      u.uHaloColor.value.lerp(_cHalo, blend);
     }
 
-    if (outerRingRef.current) {
-      outerRingRef.current.rotation.x = -Math.PI * 0.28 + Math.cos(t * 0.36) * 0.12;
-      outerRingRef.current.rotation.z = -t * 0.28;
+    if (motesMatRef.current) {
+      const u = motesMatRef.current.uniforms;
+      u.uTime.value = t;
+      u.uPixelRatio.value = gl.getPixelRatio();
+      u.uPulse.value = pulse;
+      u.uReveal.value = starReveal;
+      u.uColorA.value.lerp(_cCore, blend);
+      u.uColorB.value.lerp(_cHalo, blend);
     }
 
     if (pointLightRef.current) {
-      pointLightRef.current.intensity = 2.6 + audioBass * 1.6 + audioEnergy * 0.9;
+      pointLightRef.current.intensity = (2.4 + pulse * 1.8) * starReveal;
     }
   });
 
   return (
     <group ref={groupRef} position={[0, apexY, 0]}>
-      <group ref={crownGroupRef}>
-        {topperStyle === 'lightning' ? (
-          <>
-            {/* 1. Primary Sculpted Frosted 100,000-Volt Crystal Lightning Bolt */}
-            <mesh geometry={lightningGeo}>
-              <meshPhysicalMaterial
-                color={theme.star.crystal}
-                emissive={theme.star.halo}
-                emissiveIntensity={0.38}
-                roughness={0.24}
-                metalness={0.16}
-                clearcoat={0.48}
-                clearcoatRoughness={0.24}
-                iridescence={0.36}
-                iridescenceIOR={1.34}
-                transmission={isSoftwareGl ? 0 : 0.36}
-                thickness={0.75}
-                ior={1.44}
-                envMapIntensity={0.82}
-              />
-            </mesh>
-
-            {/* 2. Subtle Frosted Halo Star behind the Lightning Bolt */}
-            <mesh geometry={secondaryStarGeo} scale={0.88} rotation={[0, 0, Math.PI / 4]}>
-              <meshPhysicalMaterial
-                color={theme.star.core}
-                emissive={theme.star.crystal}
-                emissiveIntensity={0.28}
-                roughness={0.28}
-                metalness={0.35}
-                clearcoat={0.45}
-                transparent
-                opacity={0.62}
-                envMapIntensity={0.75}
-              />
-            </mesh>
-
-            {/* 3. Gentle Inner Pearl Core */}
-            <mesh scale={0.2}>
-              <octahedronGeometry args={[1, 0]} />
-              <meshStandardMaterial
-                color={theme.star.core}
-                emissive={theme.star.core}
-                emissiveIntensity={0.78}
-                roughness={0.3}
-              />
-            </mesh>
-          </>
-        ) : (
-          <>
-            {/* 1. Primary Sculpted Frosted 4-Point Ice Star */}
-            <mesh geometry={primaryStarGeo}>
-              <meshPhysicalMaterial
-                color={theme.star.crystal}
-                emissive={theme.star.halo}
-                emissiveIntensity={0.36}
-                roughness={0.24}
-                metalness={0.14}
-                clearcoat={0.48}
-                clearcoatRoughness={0.24}
-                iridescence={0.38}
-                iridescenceIOR={1.34}
-                transmission={isSoftwareGl ? 0 : 0.4}
-                thickness={0.72}
-                ior={1.42}
-                envMapIntensity={0.82}
-              />
-            </mesh>
-
-            {/* 2. Secondary 45-degree rotated star layer */}
-            <mesh geometry={secondaryStarGeo} rotation={[0, 0, Math.PI / 4]}>
-              <meshPhysicalMaterial
-                color={theme.star.core}
-                emissive={theme.star.crystal}
-                emissiveIntensity={0.38}
-                roughness={0.28}
-                metalness={0.32}
-                clearcoat={0.45}
-                envMapIntensity={0.78}
-              />
-            </mesh>
-
-            {/* 3. Cross-plane perpendicular star */}
-            <mesh geometry={secondaryStarGeo} rotation={[0, Math.PI / 2, 0]}>
-              <meshPhysicalMaterial
-                color={theme.star.crystal}
-                emissive={theme.star.halo}
-                emissiveIntensity={0.3}
-                roughness={0.26}
-                metalness={0.24}
-                clearcoat={0.45}
-                envMapIntensity={0.75}
-              />
-            </mesh>
-
-            {/* 4. Gentle Inner Pearl Core */}
-            <mesh scale={0.22}>
-              <octahedronGeometry args={[1, 0]} />
-              <meshStandardMaterial
-                color={theme.star.core}
-                emissive={theme.star.core}
-                emissiveIntensity={0.78}
-                roughness={0.3}
-              />
-            </mesh>
-          </>
-        )}
-      </group>
-
-      {/* 5. Sculpted satin spire base socket */}
-      <mesh position={[0, -0.92, 0]}>
-        <coneGeometry args={[0.16, 0.68, 12]} />
-        <meshStandardMaterial
-          color={theme.star.crystal}
-          metalness={0.48}
-          roughness={0.32}
-          envMapIntensity={0.75}
-        />
-      </mesh>
-
-      {/* 6. Slender orbiting celestial frost rings */}
-      <mesh ref={innerRingRef}>
-        <torusGeometry args={[1.24, 0.015, 12, 64]} />
-        <meshStandardMaterial
-          color={theme.star.core}
-          emissive={theme.star.halo}
-          emissiveIntensity={0.32}
-          metalness={0.55}
-          roughness={0.28}
-        />
-      </mesh>
-
-      <mesh ref={outerRingRef}>
-        <torusGeometry args={[1.56, 0.01, 12, 72]} />
-        <meshStandardMaterial
-          color={theme.star.crystal}
-          emissive={theme.star.crystal}
-          emissiveIntensity={0.24}
-          metalness={0.5}
-          roughness={0.32}
+      <mesh ref={flareMeshRef} renderOrder={6}>
+        <planeGeometry args={[3.4, 3.4]} />
+        <shaderMaterial
+          ref={flareMatRef}
+          vertexShader={flareVertexShader}
+          fragmentShader={flareFragmentShader}
+          uniforms={flareUniforms}
           transparent
-          opacity={0.58}
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
         />
       </mesh>
 
-      {/* Gentle local crown radiance */}
-      <pointLight ref={pointLightRef} color={theme.star.halo} intensity={2.6} distance={11} decay={2} />
+      <points geometry={motesGeo} frustumCulled={false} renderOrder={5}>
+        <shaderMaterial
+          ref={motesMatRef}
+          vertexShader={apexMotesVertexShader}
+          fragmentShader={apexMotesFragmentShader}
+          uniforms={motesUniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </points>
+
+      <pointLight ref={pointLightRef} color={theme.star.halo} intensity={0} distance={10} decay={2} />
     </group>
   );
 };

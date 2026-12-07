@@ -8,12 +8,11 @@ const snowVertexShader = /* glsl */ `
   uniform float uPixelRatio;
   uniform vec3 uColorMain;
   uniform vec3 uColorAccent;
-  uniform vec3 uColorPetal;
 
   attribute float aScale;
   attribute float aSpeed;
   attribute float aPhase;
-  attribute float aKind; // 0 = soft snowflake, 1 = stardust mist, 2 = romantic rose petal
+  attribute float aKind; // 0 = 6-point dendritic crystal snowflake, 1 = fine frost diamond speck
 
   varying vec3 vColor;
   varying float vAlpha;
@@ -22,31 +21,29 @@ const snowVertexShader = /* glsl */ `
 
   void main() {
     vec3 pos = position;
-    float span = 28.0;
-    float fallSpeed = mix(0.32 + aSpeed * 0.42, 0.24 + aSpeed * 0.3, step(1.5, aKind));
-    pos.y = mod(pos.y - uTime * fallSpeed + 12.0, span) - 12.0;
+    float span = 29.0;
+    float fallSpeed = 0.26 + aSpeed * 0.36;
+    pos.y = mod(pos.y - uTime * fallSpeed + 13.0, span) - 12.0;
 
-    // Gentle dreamy drift
-    float swayAmp = mix(0.6, 1.15, step(1.5, aKind));
-    pos.x += sin(uTime * 0.45 + aPhase + pos.y * 0.22) * swayAmp;
-    pos.z += cos(uTime * 0.38 + aPhase * 1.3 + pos.y * 0.18) * swayAmp;
+    // Gentle wintry breeze drift
+    float swayAmp = 0.52 + aSpeed * 0.42;
+    pos.x += sin(uTime * 0.42 + aPhase + pos.y * 0.2) * swayAmp;
+    pos.z += cos(uTime * 0.35 + aPhase * 1.3 + pos.y * 0.16) * swayAmp;
 
-    vec3 col = uColorMain;
-    if (aKind > 1.5) col = uColorPetal;
-    else if (aKind > 0.5) col = uColorAccent;
-    vColor = col * 0.88;
+    vColor = mix(uColorMain, uColorAccent, step(0.5, aKind) * 0.45) * 0.94;
     vKind = aKind;
 
-    float edgeFade = smoothstep(-12.0, -7.0, pos.y) * smoothstep(16.0, 10.5, pos.y);
-    float twinkle = 0.78 + 0.22 * sin(uTime * 1.3 + aPhase * 3.0);
-    vAlpha = edgeFade * twinkle * mix(0.54, 0.66, step(1.5, aKind));
-    vRot = uTime * (0.35 + aSpeed * 0.4) + aPhase;
+    float edgeFade = smoothstep(-12.0, -7.2, pos.y) * smoothstep(17.0, 11.5, pos.y);
+    float twinkle = 0.74 + 0.26 * sin(uTime * 1.45 + aPhase * 3.7);
+    vAlpha = edgeFade * twinkle * mix(0.68, 0.52, step(0.5, aKind));
+    vRot = uTime * (0.28 + aSpeed * 0.38) + aPhase;
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPos;
 
-    float sizeMul = mix(26.0, 38.0, step(1.5, aKind));
-    gl_PointSize = clamp((sizeMul * aScale) * uPixelRatio * (1.0 / max(1.8, -mvPos.z)), 2.0, 22.0);
+    // Larger point size on true hexagonal crystals so 6-fold dendritic branches read crisply
+    float sizeMul = mix(42.0, 18.0, step(0.5, aKind));
+    gl_PointSize = clamp((sizeMul * aScale) * uPixelRatio * (1.0 / max(1.8, -mvPos.z)), 2.2, 26.0);
   }
 `;
 
@@ -56,31 +53,57 @@ const snowFragmentShader = /* glsl */ `
   varying float vRot;
   varying float vKind;
 
+  // Distance from 2D point p to line segment a -> b
+  float sdSegment(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a;
+    vec2 ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+  }
+
   void main() {
     vec2 p = gl_PointCoord - 0.5;
-    float c = cos(vRot);
-    float s = sin(vRot);
-    p = mat2(c, -s, s, c) * p;
-
     float r = length(p);
     if (r > 0.5) discard;
 
     float shape = 0.0;
-    if (vKind > 1.5) {
-      // Soft out-of-focus fluttering rose petal silhouette
-      vec2 petalP = vec2(p.x * 1.6, p.y * 1.05);
-      float pd = length(petalP);
-      shape = smoothstep(0.5, 0.18, pd);
+
+    if (vKind < 0.5) {
+      // True 6-Point Dendritic Crystalline Hexagonal Snowflake
+      float c = cos(vRot);
+      float s = sin(vRot);
+      vec2 rp = mat2(c, -s, s, c) * p;
+
+      // Fold polar angle into 6-fold symmetry sector [-PI/6, PI/6], then mirror Y
+      float ang = atan(rp.y, rp.x);
+      float sector = mod(ang + 0.5235987756, 1.0471975512) - 0.5235987756;
+      vec2 q = vec2(cos(sector), abs(sin(sector))) * r;
+
+      // 1. Main crystal spine from center to tip (0 -> 0.43)
+      float dSpine = sdSegment(q, vec2(0.0, 0.0), vec2(0.43, 0.0));
+      float spine = smoothstep(0.024, 0.005, dSpine);
+
+      // 2. Inner 60-degree dendritic V-branch
+      float dBranch1 = sdSegment(q, vec2(0.16, 0.0), vec2(0.28, 0.115));
+      float branch1 = smoothstep(0.021, 0.004, dBranch1);
+
+      // 3. Outer 60-degree dendritic V-branch
+      float dBranch2 = sdSegment(q, vec2(0.28, 0.0), vec2(0.38, 0.088));
+      float branch2 = smoothstep(0.019, 0.004, dBranch2);
+
+      // 4. Delicate inner hexagonal crystal plate + soft frost aura
+      float hexDist = q.x * 0.8660254 + q.y * 0.5;
+      float hexPlate = smoothstep(0.105, 0.075, hexDist) * 0.65;
+      float softGlow = exp(-r * 7.8) * 0.34;
+
+      shape = clamp(max(max(spine, max(branch1, branch2)), hexPlate) + softGlow, 0.0, 1.0);
     } else {
-      // Soft-focus crystalline snowflake
-      float angle = atan(p.y, p.x);
-      float hexSpoke = pow(abs(cos(angle * 3.0)), 4.0);
-      float core = smoothstep(0.5, 0.12, r);
-      shape = core * (0.62 + 0.38 * hexSpoke);
+      // Fine crystalline frost speck
+      shape = exp(-r * 9.2) + smoothstep(0.5, 0.12, r) * 0.28;
     }
 
     float alpha = shape * vAlpha;
-    if (alpha < 0.015) discard;
+    if (alpha < 0.012) discard;
 
     gl_FragColor = vec4(vColor, alpha);
   }
@@ -93,9 +116,8 @@ interface SnowfallProps {
 
 const _cMain = new THREE.Color();
 const _cAccent = new THREE.Color();
-const _cPetal = new THREE.Color();
 
-export const Snowfall: React.FC<SnowfallProps> = ({ count = 420, theme }) => {
+export const Snowfall: React.FC<SnowfallProps> = ({ count = 240, theme }) => {
   const matRef = useRef<THREE.ShaderMaterial>(null);
 
   const uniforms = useMemo(
@@ -104,7 +126,6 @@ export const Snowfall: React.FC<SnowfallProps> = ({ count = 420, theme }) => {
       uPixelRatio: { value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio, 2) : 1 },
       uColorMain: { value: new THREE.Color(theme.snow.color) },
       uColorAccent: { value: new THREE.Color(theme.snow.accent) },
-      uColorPetal: { value: new THREE.Color(theme.snow.petalColor) },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
@@ -119,19 +140,18 @@ export const Snowfall: React.FC<SnowfallProps> = ({ count = 420, theme }) => {
     const kinds = new Float32Array(count);
 
     for (let i = 0; i < count; i++) {
-      const r = 4.2 + Math.random() * 26;
+      const r = 3.8 + Math.random() * 25.0;
       const theta = Math.random() * Math.PI * 2;
       positions[i * 3] = Math.cos(theta) * r;
-      positions[i * 3 + 1] = -12 + Math.random() * 28;
+      positions[i * 3 + 1] = -12 + Math.random() * 29;
       positions[i * 3 + 2] = Math.sin(theta) * r;
 
-      scales[i] = 0.55 + Math.random() * 1.1;
+      scales[i] = 0.62 + Math.random() * 1.15;
       speeds[i] = Math.random();
       phases[i] = Math.random() * Math.PI * 2;
 
-      const roll = Math.random();
-      // 46% soft snowflakes, 18% subtle stardust, 36% romantic floating pink petals
-      kinds[i] = roll < 0.46 ? 0 : roll < 0.64 ? 1 : 2;
+      // 68% crisp 6-point dendritic snowflakes, 32% fine diamond frost dust
+      kinds[i] = Math.random() < 0.68 ? 0 : 1;
     }
 
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -157,10 +177,8 @@ export const Snowfall: React.FC<SnowfallProps> = ({ count = 420, theme }) => {
     const blend = 1 - Math.exp(-4 * delta);
     _cMain.set(theme.snow.color);
     _cAccent.set(theme.snow.accent);
-    _cPetal.set(theme.snow.petalColor);
     u.uColorMain.value.lerp(_cMain, blend);
     u.uColorAccent.value.lerp(_cAccent, blend);
-    u.uColorPetal.value.lerp(_cPetal, blend);
   });
 
   return (

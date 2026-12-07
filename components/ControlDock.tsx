@@ -10,27 +10,25 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCw,
+  RotateCcw,
   Pause,
   CameraOff,
   Music,
-  Zap,
-  Star,
   Flame,
 } from 'lucide-react';
-import { HandGestureState, ThemeId, TopperStyle, TreeThemeConfig } from '../types';
+import { HandGestureState, ThemeId, TreeThemeConfig } from '../types';
 import { THEME_LIST } from '../utils/themes';
 
 interface ControlDockProps {
   theme: TreeThemeConfig;
   themeId: ThemeId;
   onSelectTheme: (id: ThemeId) => void;
-  topperStyle: TopperStyle;
-  onToggleTopper: () => void;
   onPickFolder: () => void;
   onPickFiles: () => void;
   onPickAudio: () => void;
   isExploded: boolean;
   onToggleExplode: () => void;
+  onReplayIntro: () => void;
   onTriggerFireworks: () => void;
   cameraActive: boolean;
   cameraLoading: boolean;
@@ -54,13 +52,12 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   theme,
   themeId,
   onSelectTheme,
-  topperStyle,
-  onToggleTopper,
   onPickFolder,
   onPickFiles,
   onPickAudio,
   isExploded,
   onToggleExplode,
+  onReplayIntro,
   onTriggerFireworks,
   cameraActive,
   cameraLoading,
@@ -187,10 +184,21 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 ? 'bg-white/15 text-white'
                 : 'text-stone-200/85 hover:text-white hover:bg-white/8'
             }`}
-            title="切换聚合成树与星尘绽放（Space）"
+            title="切换聚合成树与星云绽放（Space）"
           >
             <Sparkles className="w-3.5 h-3.5 opacity-85" />
             <span>{isExploded ? '聚树' : '绽放'}</span>
+          </button>
+
+          {/* 3b. Replay Spiral Growth Intro */}
+          <button
+            type="button"
+            onClick={onReplayIntro}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs text-stone-200/85 hover:text-white hover:bg-white/8 transition-colors whitespace-nowrap shrink-0"
+            title="重播开场螺旋生长仪式（快捷键 R）"
+          >
+            <RotateCcw className="w-3.5 h-3.5 opacity-85" />
+            <span>重播</span>
           </button>
 
           {/* 4. Distant Romantic Fireworks */}
@@ -198,13 +206,13 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             type="button"
             onClick={onTriggerFireworks}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs text-stone-200/85 hover:text-white hover:bg-white/8 transition-colors whitespace-nowrap shrink-0"
-            title="绽放远景浪漫光丝烟花（快捷键 F）"
+            title="绽放远景流金烟花（快捷键 F）"
           >
             <Flame className="w-3.5 h-3.5 opacity-85" />
             <span>烟花</span>
           </button>
 
-          {/* 5. Invisible Background Hand Gesture Toggle */}
+          {/* 5. Invisible Background Spatial Hand Gesture Toggle */}
           <button
             type="button"
             onClick={onToggleCamera}
@@ -214,7 +222,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 ? 'bg-white/15 text-white'
                 : 'text-stone-200/85 hover:text-white hover:bg-white/8'
             }`}
-            title="开启或关闭后台手势控制（无摄像头预览画面）"
+            title="开启或关闭空间手势（张掌绽放 · 微光瞄准 · 捏合抓图 · 握拳聚树）"
           >
             {cameraActive ? (
               <CameraOff className="w-3.5 h-3.5" />
@@ -256,24 +264,9 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             })}
           </div>
 
-          {/* 7. Dual Topper Toggle */}
-          <button
-            type="button"
-            onClick={onToggleTopper}
-            className="p-1.5 rounded-full text-stone-200/80 hover:text-white hover:bg-white/8 transition-colors shrink-0"
-            title={topperStyle === 'lightning' ? '切换星芒树顶' : '切换闪电树顶'}
-            aria-label={topperStyle === 'lightning' ? '切换星芒树顶' : '切换闪电树顶'}
-          >
-            {topperStyle === 'lightning' ? (
-              <Zap className="w-3.5 h-3.5" />
-            ) : (
-              <Star className="w-3.5 h-3.5" />
-            )}
-          </button>
-
           <div className="h-4 w-px bg-white/12 mx-0.5 shrink-0" aria-hidden="true" />
 
-          {/* 8. Gallery Lightbox */}
+          {/* 7. Gallery Lightbox */}
           <button
             type="button"
             onClick={onOpenGallery}
@@ -284,7 +277,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             <span className="opacity-60">{photoCount}</span>
           </button>
 
-          {/* 9. Auto-Rotate Toggle */}
+          {/* 8. Auto-Rotate Toggle */}
           <button
             type="button"
             onClick={onToggleAutoRotate}
@@ -297,7 +290,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             {autoRotate ? <Pause className="w-3.5 h-3.5" /> : <RotateCw className="w-3.5 h-3.5" />}
           </button>
 
-          {/* 10. Audio Toggle */}
+          {/* 9. Audio Toggle */}
           <button
             type="button"
             data-audio-toggle="true"

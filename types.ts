@@ -32,10 +32,13 @@ export interface PhotoItem {
 export interface HandGestureState {
   detected: boolean;
   isOpen: boolean;
+  isPinching: boolean;
   isPointing: boolean;
   swipeVelocityX?: number;
   focusedPhotoIndex?: number | null;
+  hoveredPhotoIndex?: number | null;
   handPosition: { x: number; y: number };
+  aimPosition: { x: number; y: number };
   opennessRatio?: number;
 }
 
@@ -43,18 +46,24 @@ export interface HandGestureState {
  * Shared mutable animation & audio-reactivity bus driven inside useFrame (zero React re-renders at 60fps).
  */
 export interface AnimationBus {
+  growthProgress: number; // 0 -> 1 opening spiral-comet growth progress
+  introReplayNonce: number; // Incremented to replay the opening spiral growth ritual
   progress: number; // 0 = Unleashed stardust galaxy, 1 = Formed crystal tree
   targetProgress: number;
   manualExploded: boolean;
   pointerHoldExplode: boolean;
   handDetected: boolean;
   handOpen: boolean;
-  handPointing: boolean; // Single index finger raised -> 3D photo focus showcase
-  handPosition: { x: number; y: number };
+  handPinching: boolean; // Thumb + index pinch -> grab & zoom aimed Polaroid
+  handPinchStrength: number; // 0..1 continuous thumb-index proximity for cursor feedback
+  handPointing: boolean; // Legacy/fallback single index finger state
+  handPosition: { x: number; y: number }; // Mirrored palm center (-1..1)
+  handAimPos: { x: number; y: number }; // Mirrored thumb-index midpoint NDC (-1..1) for spatial aiming
   handPendingDeltaX: number; // Accumulated horizontal palm delta consumed inside useFrame
   handVelocityX: number; // Smoothed horizontal swipe velocity (normalized units/sec)
   handSwipeDir: -1 | 0 | 1; // One-shot left/right flick event for photo switching
-  gestureFocusedIndex: number | null; // Active 3D zoomed Polaroid index
+  gestureHoveredIndex: number | null; // Polaroid pre-selected under hand aiming cursor
+  gestureFocusedIndex: number | null; // Active 3D pinched/zoomed Polaroid index
   lightboxOpen: boolean; // Suspends 3D gesture focus when fullscreen lightbox is open
   autoRotate: boolean;
   userOrbiting: boolean;

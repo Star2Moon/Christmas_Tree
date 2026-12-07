@@ -2,7 +2,7 @@ import React, { useRef, useMemo, useState, useEffect } from 'react';
 import { useFrame, useThree, ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { AnimationBus, PhotoItem, TreeThemeConfig } from '../types';
-import { generatePolaroidLayout, PolaroidPlacement } from '../utils/geometry';
+import { generatePolaroidLayout, PolaroidPlacement, TREE_BASE_Y, TREE_HEIGHT } from '../utils/geometry';
 import { createPolaroidCardTexture } from '../services/photoLoaderService';
 import { frozenAudioService } from '../services/audioService';
 
@@ -10,18 +10,27 @@ import { frozenAudioService } from '../services/audioService';
 const FRAME_GEO = new THREE.BoxGeometry(1.16, 1.38, 0.045);
 const PHOTO_GEO = new THREE.PlaneGeometry(1.08, 1.29);
 const CLASP_GEO = new THREE.TorusGeometry(0.075, 0.015, 8, 18);
-const HALO_GEO = new THREE.PlaneGeometry(1.85, 2.15);
+const HALO_GEO = new THREE.PlaneGeometry(1.88, 2.18);
 
 // Reusable scratch math objects (zero allocations per frame)
 const _basePos = new THREE.Vector3();
 const _heroWorldPos = new THREE.Vector3();
 const _camFwd = new THREE.Vector3();
 const _camUp = new THREE.Vector3();
-const _baseEuler = new THREE.Euler();
-const _baseQuat = new THREE.Quaternion();
+const _treeEuler = new THREE.Euler();
+const _swayEuler = new THREE.Euler();
+const _inspectEuler = new THREE.Euler();
+const _treeQuat = new THREE.Quaternion();
+const _chaosQuat = new THREE.Quaternion();
+const _swayQuat = new THREE.Quaternion();
+const _inspectQuat = new THREE.Quaternion();
+const _restQuat = new THREE.Quaternion();
 const _parentQuat = new THREE.Quaternion();
 const _heroLocalQuat = new THREE.Quaternion();
 const _worldPos = new THREE.Vector3();
+const _worldQuat = new THREE.Quaternion();
+const _cardNormal = new THREE.Vector3();
+const _toCam = new THREE.Vector3();
 const _ndc = new THREE.Vector3();
 
 let cachedHaloTex: THREE.CanvasTexture | null = null;
@@ -41,9 +50,9 @@ const getFocusHaloTexture = (): THREE.CanvasTexture => {
       size * 0.5,
       size * 0.5
     );
-    grad.addColorStop(0.0, 'rgba(255, 232, 244, 0.92)');
-    grad.addColorStop(0.45, 'rgba(244, 152, 206, 0.42)');
-    grad.addColorStop(0.78, 'rgba(186, 230, 253, 0.14)');
+    grad.addColorStop(0.0, 'rgba(255, 246, 230, 0.94)');
+    grad.addColorStop(0.46, 'rgba(242, 209, 150, 0.44)');
+    grad.addColorStop(0.78, 'rgba(232, 194, 206, 0.16)');
     grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -78,13 +87,16 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
     const focusMixRef = useRef(0);
 
     const haloTex = useMemo(() => getFocusHaloTexture(), []);
+    const cardTierNorm = useMemo(
+      () => Math.max(0, Math.min(1, (placement.targetPos.y - TREE_BASE_Y) / TREE_HEIGHT)),
+      [placement.targetPos.y]
+    );
 
     useEffect(() => {
       registerGroup(placement.index, groupRef.current);
       return () => registerGroup(placement.index, null);
     }, [placement.index, registerGroup]);
 
-    // Async staggered texture composition so loading 80+ folder photos never freezes the main thread
     useEffect(() => {
       let cancelled = false;
       let createdTex: THREE.CanvasTexture | null = null;
@@ -113,98 +125,137 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
 
     useFrame(({ clock, camera }, delta) => {
       const grp = groupRef.current;
-      if (!grp) return;
+      if (!grp || !grp.parent) return;
 
       const bus = busRef.current;
       const progress = bus.progress;
       const eased = 1 - Math.pow(1 - progress, 3.4);
       const t = clock.getElapsedTime();
 
-      // 1. Base position on tree mantle or floating nebula galaxy
+      // 0. Opening Spiral-Comet Growth Gate: Polaroids blossom smoothly tier-by-tier behind the ascending comet!
+      const growthGate = THREE.MathUtils.smoothstep(
+        bus.growthProgress * 1.08,
+        cardTierNorm - 0.02,
+        cardTierNorm + 0.14
+      );
+      if (growthGate <= 0.002) {
+        grp.visible = false;
+        return;
+      }
+      grp.visible = true;
+
+      // 1. Base position on tree mantle or floating 3D nebula gallery
       _basePos.lerpVectors(placement.chaosPos, placement.targetPos, eased);
-      const swayAmp = THREE.MathUtils.lerp(0.18, 0.04, eased);
+      const swayAmp = THREE.MathUtils.lerp(0.2, 0.04, eased);
       _basePos.y += Math.sin(t * 1.1 + placement.phase) * swayAmp;
 
-      // Smooth pointer hover lift & scale
-      const targetHover = hoveredRef.current && bus.gestureFocusedIndex === null ? 1.22 : 1.0;
-      hoverScaleRef.current = THREE.MathUtils.damp(hoverScaleRef.current, targetHover, 9, delta);
-      const baseScale = placement.cardScale * (0.85 + 0.15 * eased) * hoverScaleRef.current;
+      // Pointer hover OR Spatial Hand Aiming highlight (Video 2 pre-pinch target feedback)
+      const isAimHovered =
+        bus.handDetected &&
+        bus.gestureHoveredIndex === placement.index &&
+        bus.gestureFocusedIndex === null &&
+        !bus.lightboxOpen;
+      const isHighlighted = (hoveredRef.current || isAimHovered) && bus.gestureFocusedIndex === null;
 
-      // Base orientation
-      const chaosYaw =
-        Math.atan2(placement.chaosPos.x, placement.chaosPos.z) +
-        Math.sin(t * 0.4 + placement.phase) * 0.25;
-      const chaosTilt = Math.sin(t * 0.65 + placement.phase) * 0.16;
-      const chaosRoll = Math.cos(t * 0.55 + placement.phase) * 0.12;
+      const targetHover = isHighlighted ? 1.26 : 1.0;
+      hoverScaleRef.current = THREE.MathUtils.damp(hoverScaleRef.current, targetHover, 10, delta);
+      const baseScale =
+        placement.cardScale * (0.88 + 0.12 * eased) * hoverScaleRef.current * growthGate;
 
-      const rotY = THREE.MathUtils.lerp(chaosYaw, placement.targetYaw, eased);
-      const rotX = THREE.MathUtils.lerp(chaosTilt, placement.targetTilt, eased);
-      const rotZ = THREE.MathUtils.lerp(chaosRoll, Math.sin(t * 1.05 + placement.phase) * 0.03, eased);
+      // 2. Orientation:
+      // - On formed tree (eased = 1): tangential outward along cone mantle
+      // - In unleashed nebula (eased = 0): gently billboarded toward camera so ALL floating photos are readable & aimable!
+      grp.parent.getWorldQuaternion(_parentQuat);
+      _heroLocalQuat.copy(_parentQuat).invert().multiply(camera.quaternion);
 
+      _swayEuler.set(
+        Math.sin(t * 0.65 + placement.phase) * 0.09,
+        Math.sin(t * 0.45 + placement.phase) * 0.14,
+        Math.cos(t * 0.55 + placement.phase) * 0.06
+      );
+      _swayQuat.setFromEuler(_swayEuler);
+      _chaosQuat.copy(_heroLocalQuat).multiply(_swayQuat);
+
+      _treeEuler.set(
+        placement.targetTilt,
+        placement.targetYaw,
+        Math.sin(t * 1.05 + placement.phase) * 0.03
+      );
+      _treeQuat.setFromEuler(_treeEuler);
+
+      _restQuat.copy(_chaosQuat).slerp(_treeQuat, eased);
+
+      // Subtle forward lift toward viewer when highlighted by pointer or hand aiming cursor
       if (hoverScaleRef.current > 1.01) {
-        const lift = (hoverScaleRef.current - 1.0) * 1.8;
-        _basePos.x += Math.sin(rotY) * lift;
-        _basePos.z += Math.cos(rotY) * lift;
+        const lift = (hoverScaleRef.current - 1.0) * 1.65;
+        _cardNormal.set(0, 0, 1).applyQuaternion(_restQuat);
+        _basePos.addScaledVector(_cardNormal, lift);
       }
 
-      // 2. Single-Index Gesture 3D Fly-To-Camera Hero Showcase
+      // 3. Pinch-to-Grab 3D Fly-To-Camera Hero Showcase
       const isGestureFocused = bus.gestureFocusedIndex === placement.index && !bus.lightboxOpen;
       focusMixRef.current = THREE.MathUtils.damp(
         focusMixRef.current,
         isGestureFocused ? 1 : 0,
-        isGestureFocused ? 7.2 : 5.8,
+        isGestureFocused ? 7.8 : 6.2,
         delta
       );
 
       const fm = focusMixRef.current;
-      if (fm > 0.002 && grp.parent) {
-        // Compute hero showcase point cleanly centered right in front of the camera
+      if (fm > 0.002) {
         _camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
         _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
 
-        const showcaseDist = 5.45;
-        const floatY = 0.24 + Math.sin(t * 1.55) * 0.035;
+        const showcaseDist = 5.35;
+        const floatY = 0.2 + Math.sin(t * 1.55) * 0.03;
         _heroWorldPos
           .copy(camera.position)
           .addScaledVector(_camFwd, showcaseDist)
           .addScaledVector(_camUp, floatY);
 
-        // Transform world showcase position & camera-facing quaternion into parent (treeGroup) local space
         grp.parent.worldToLocal(_heroWorldPos);
-        grp.parent.getWorldQuaternion(_parentQuat);
-        _heroLocalQuat.copy(_parentQuat).invert().multiply(camera.quaternion);
 
-        _baseEuler.set(rotX, rotY, rotZ);
-        _baseQuat.setFromEuler(_baseEuler);
+        // Subtle tactile 3D tilt following pinched hand position
+        _inspectEuler.set(
+          -bus.handAimPos.y * 0.065,
+          bus.handAimPos.x * 0.085,
+          0
+        );
+        _inspectQuat.setFromEuler(_inspectEuler);
+        _heroLocalQuat.multiply(_inspectQuat);
 
-        // Cubic ease-in-out curve for cinematic fly-out & return arc
         const smoothFm = fm * fm * (3 - 2 * fm);
         grp.position.lerpVectors(_basePos, _heroWorldPos, smoothFm);
-        grp.quaternion.copy(_baseQuat).slerp(_heroLocalQuat, smoothFm);
-        grp.scale.setScalar(THREE.MathUtils.lerp(baseScale, 2.32, smoothFm));
+        grp.quaternion.copy(_restQuat).slerp(_heroLocalQuat, smoothFm);
+        grp.scale.setScalar(THREE.MathUtils.lerp(baseScale, 2.38, smoothFm));
         grp.renderOrder = fm > 0.12 ? 20 : 0;
 
         if (photoMatRef.current) {
-          // Pure neutral 1.0 original brightness when zoomed up close (zero color shift)
           const neutralLuma = THREE.MathUtils.lerp(0.92, 1.0, smoothFm);
           photoMatRef.current.color.setRGB(neutralLuma, neutralLuma, neutralLuma);
         }
         if (haloMeshRef.current && haloMatRef.current) {
           haloMeshRef.current.visible = true;
-          haloMatRef.current.opacity = smoothFm * 0.44;
+          haloMatRef.current.opacity = smoothFm * 0.46;
         }
       } else {
         grp.position.copy(_basePos);
-        grp.rotation.set(rotX, rotY, rotZ);
+        grp.quaternion.copy(_restQuat);
         grp.scale.setScalar(baseScale);
-        grp.renderOrder = 0;
+        grp.renderOrder = isAimHovered ? 12 : 0;
 
         if (photoMatRef.current) {
-          const neutralLuma = hoveredRef.current ? 1.0 : 0.92;
+          const neutralLuma = isHighlighted ? 1.0 : 0.92;
           photoMatRef.current.color.setRGB(neutralLuma, neutralLuma, neutralLuma);
         }
-        if (haloMeshRef.current && haloMeshRef.current.visible) {
-          haloMeshRef.current.visible = false;
+        if (haloMeshRef.current && haloMatRef.current) {
+          const aimGlow = (hoverScaleRef.current - 1.0) / 0.26;
+          if (aimGlow > 0.03) {
+            haloMeshRef.current.visible = true;
+            haloMatRef.current.opacity = aimGlow * 0.36;
+          } else {
+            haloMeshRef.current.visible = false;
+          }
         }
       }
     });
@@ -237,12 +288,12 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
         onPointerOut={handlePointerOut}
         onClick={handleClick}
       >
-        {/* Soft dreamy backlight aura visible ONLY when zoomed forward in 3D via hand gesture */}
+        {/* Warm champagne backlight aura visible when aimed at or pinched in 3D */}
         <mesh ref={haloMeshRef} geometry={HALO_GEO} position={[0, 0, -0.09]} visible={false}>
           <meshBasicMaterial
             ref={haloMatRef}
             map={haloTex}
-            color={theme.polaroid.borderAccent}
+            color={theme.pedestal.ring}
             transparent
             opacity={0}
             depthWrite={false}
@@ -250,7 +301,7 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
           />
         </mesh>
 
-        {/* 1. Soft pearl-rose satin bevel frame */}
+        {/* 1. Pure neutral white Polaroid bevel frame */}
         <mesh geometry={FRAME_GEO} position={[0, 0, -0.025]}>
           <meshPhysicalMaterial
             color={theme.polaroid.frameTint}
@@ -292,7 +343,7 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
           />
         </mesh>
 
-        {/* 3. Delicate champagne-rose clasp ring on top edge */}
+        {/* 3. Delicate champagne clasp ring on top edge */}
         <mesh geometry={CLASP_GEO} position={[0, 0.72, -0.02]}>
           <meshStandardMaterial
             color={theme.pedestal.ring}
@@ -324,7 +375,6 @@ export const Polaroids: React.FC<PolaroidsProps> = ({
   const { gl } = useThree();
   const maxAnisotropy = useMemo(() => gl.capabilities.getMaxAnisotropy(), [gl]);
 
-  // Display ALL photos up to a generous 120-photo real-time WebGL cap (user can still browse 100% in lightbox)
   const visiblePhotos = useMemo(() => photos.slice(0, 120), [photos]);
   const placements = useMemo(
     () => generatePolaroidLayout(visiblePhotos.length),
@@ -333,9 +383,14 @@ export const Polaroids: React.FC<PolaroidsProps> = ({
 
   const cardGroupsRef = useRef<Array<THREE.Group | null>>([]);
 
-  // Keep group registry trimmed when user replaces folder with fewer photos
   useEffect(() => {
     cardGroupsRef.current.length = visiblePhotos.length;
+    if (
+      busRef.current.gestureHoveredIndex !== null &&
+      busRef.current.gestureHoveredIndex >= visiblePhotos.length
+    ) {
+      busRef.current.gestureHoveredIndex = null;
+    }
     if (
       busRef.current.gestureFocusedIndex !== null &&
       busRef.current.gestureFocusedIndex >= visiblePhotos.length
@@ -351,61 +406,86 @@ export const Polaroids: React.FC<PolaroidsProps> = ({
     []
   );
 
-  // Orchestrate Single-Index 3D Photo Selection & Left/Right Swipe-To-Switch inside useFrame
+  // Orchestrate Video 2 Spatial Hand Aiming & Pinch-to-Grab Photo Inspection
   useFrame(({ camera }) => {
     const bus = busRef.current;
     const total = visiblePhotos.length;
 
-    if (total === 0 || bus.lightboxOpen) {
-      if (bus.gestureFocusedIndex !== null) {
-        bus.gestureFocusedIndex = null;
-      }
+    if (total === 0 || bus.lightboxOpen || bus.growthProgress < 0.35) {
+      bus.gestureHoveredIndex = null;
+      bus.gestureFocusedIndex = null;
       return;
     }
 
-    const pointingActive = bus.handDetected && bus.handPointing;
+    if (!bus.handDetected) {
+      bus.gestureHoveredIndex = null;
+      bus.gestureFocusedIndex = null;
+      bus.handSwipeDir = 0;
+      return;
+    }
 
-    if (pointingActive) {
-      if (bus.gestureFocusedIndex === null) {
-        // Rising edge: pick the frontmost center-aligned Polaroid facing the camera right now
-        let bestIdx = 0;
-        let bestScore = Infinity;
+    const grabActive = bus.handPinching || bus.handPointing;
 
-        for (let i = 0; i < total; i++) {
-          const grp = cardGroupsRef.current[i];
-          if (!grp) continue;
-          grp.getWorldPosition(_worldPos);
-          const camDist = _worldPos.distanceTo(camera.position);
-          _ndc.copy(_worldPos).project(camera);
+    // Helper: find best front-facing Polaroid closest to handAimPos in screen NDC
+    const findBestAimedCard = (maxRadius: number): number | null => {
+      let bestIdx: number | null = null;
+      let bestScore = maxRadius;
 
-          // Ignore cards behind camera
-          if (_ndc.z < -1 || _ndc.z > 1) continue;
+      for (let i = 0; i < total; i++) {
+        const grp = cardGroupsRef.current[i];
+        if (!grp || !grp.visible) continue;
 
-          // Strongly favor cards facing the front of the tree near screen center
-          const centerDist = Math.hypot(_ndc.x * 1.18, (_ndc.y - 0.04) * 0.92);
-          const score = centerDist + camDist * 0.048;
-          if (score < bestScore) {
-            bestScore = score;
-            bestIdx = i;
-          }
+        grp.getWorldPosition(_worldPos);
+        _ndc.copy(_worldPos).project(camera);
+        if (_ndc.z < -1 || _ndc.z > 1) continue;
+
+        // On formed tree, ignore cards facing away on the back side of the cone
+        if (bus.progress > 0.6) {
+          grp.getWorldQuaternion(_worldQuat);
+          _cardNormal.set(0, 0, 1).applyQuaternion(_worldQuat);
+          _toCam.subVectors(camera.position, _worldPos).normalize();
+          if (_cardNormal.dot(_toCam) < 0.08) continue;
         }
 
-        bus.gestureFocusedIndex = bestIdx;
+        const screenDist = Math.hypot(_ndc.x - bus.handAimPos.x, _ndc.y - bus.handAimPos.y);
+        const camDist = _worldPos.distanceTo(camera.position);
+        const score = screenDist + camDist * 0.006;
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+
+      return bestIdx;
+    };
+
+    if (!grabActive) {
+      // 1. Free Spatial Aiming Mode: highlight the Polaroid under the hand star cursor
+      bus.gestureFocusedIndex = null;
+      bus.gestureHoveredIndex = findBestAimedCard(0.42);
+    } else {
+      // 2. Pinch-to-Grab Mode: pull the aimed Polaroid smoothly to 3D hero center!
+      if (bus.gestureFocusedIndex === null) {
+        const targetIdx =
+          bus.gestureHoveredIndex !== null
+            ? bus.gestureHoveredIndex
+            : findBestAimedCard(Infinity) ?? 0;
+
+        bus.gestureFocusedIndex = targetIdx;
+        bus.gestureHoveredIndex = targetIdx;
         bus.handSwipeDir = 0;
         frozenAudioService.playPhotoFocusChime();
       } else if (bus.handSwipeDir !== 0) {
-        // While zoomed in: left/right hand flick smoothly cycles to next/previous Polaroid
+        // Brisk left/right flick while holding pinch cycles to next/previous photo
         const dir = bus.handSwipeDir;
         bus.handSwipeDir = 0;
-        // Swipe left (-1) advances to next photo (like phone gallery), swipe right (+1) goes to previous
         const step = dir < 0 ? 1 : -1;
-        bus.gestureFocusedIndex = (bus.gestureFocusedIndex + step + total) % total;
+        const nextIdx = (bus.gestureFocusedIndex + step + total) % total;
+        bus.gestureFocusedIndex = nextIdx;
+        bus.gestureHoveredIndex = nextIdx;
         frozenAudioService.playPhotoFocusChime();
       }
-    } else if (bus.gestureFocusedIndex !== null) {
-      // Index finger folded/retracted -> gracefully return photo back to its slot on the tree
-      bus.gestureFocusedIndex = null;
-      bus.handSwipeDir = 0;
     }
   });
 

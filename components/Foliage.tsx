@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { AnimationBus, TreeParticle, TreeThemeConfig } from '../types';
 
 const vertexShader = /* glsl */ `
+  uniform float uGrowth;
   uniform float uProgress;
   uniform float uTime;
   uniform float uPixelRatio;
@@ -31,59 +32,93 @@ const vertexShader = /* glsl */ `
   }
 
   void main() {
-    float isGarland = step(3.5, aColorIdx);
-    float isSparkle = step(2.5, aColorIdx) * (1.0 - isGarland);
+    float isPrimaryRibbon = step(3.5, aColorIdx);
+    float isGoldFiligree = step(2.5, aColorIdx) * (1.0 - isPrimaryRibbon);
+    float isVeilFrost = step(1.5, aColorIdx) * (1.0 - isPrimaryRibbon) * (1.0 - isGoldFiligree);
+    float isVeilMid = step(0.5, aColorIdx) * (1.0 - isPrimaryRibbon) * (1.0 - isGoldFiligree) * (1.0 - isVeilFrost);
+
+    // Opening Spiral-Comet Growth Gate (0 -> 1):
+    // Particles blossom smoothly from bottom to top right as the ascending spiral comet passes their tier!
+    float growthHead = uGrowth * 1.08;
+    float growthReveal = smoothstep(aTier - 0.015, aTier + 0.085, growthHead);
+    float isGrowingPhase = 1.0 - step(0.998, uGrowth);
+    float crestDist = growthHead - aTier;
+    float growthCrest = isGrowingPhase
+                      * exp(-pow(crestDist * 14.0, 2.0))
+                      * step(-0.02, crestDist);
 
     vec3 baseCol = uColorDeep;
-    if (isGarland > 0.5) {
-      baseCol = mix(uColorGold, uColorFrost, 0.28 + 0.22 * sin(aTier * 14.0 - uTime * 1.8));
-    } else if (aColorIdx > 2.5) {
-      baseCol = uColorSparkle;
-    } else if (aColorIdx > 1.5) {
+    if (isPrimaryRibbon > 0.5) {
+      float shimmerMix = 0.5 + 0.5 * sin(aTier * 18.0 - uTime * 1.4 + aPhase);
+      baseCol = mix(uColorFrost, uColorSparkle, 0.36 + 0.44 * shimmerMix);
+    } else if (isGoldFiligree > 0.5) {
+      baseCol = mix(uColorGold, uColorSparkle, 0.32 + 0.28 * sin(uTime * 1.9 + aPhase * 2.0));
+    } else if (isVeilFrost > 0.5) {
       baseCol = uColorFrost;
-    } else if (aColorIdx > 0.5) {
+    } else if (isVeilMid > 0.5) {
       baseCol = uColorMid;
     }
 
-    // Per-particle staggered arrival & release
+    // Per-particle staggered arrival & nebula release
     float staggered = clamp((uProgress - (1.0 - aSpeed * 0.6) * 0.24) / 0.76, 0.0, 1.0);
     float eased = easeOutCubic(staggered);
 
-    // Sweeping cosmic vortex swirl while morphing between galaxy and tree
+    // Sweeping cosmic vortex swirl while morphing between nebula and tree
     vec3 mixedPos = mix(position, aTargetPos, eased);
-    float swirlAmt = sin(eased * 3.14159265) * 2.4;
-    float swirlAngle = swirlAmt * (0.62 + aSpeed * 0.38);
+    float swirlAmt = sin(eased * 3.14159265) * 2.45;
+    float swirlAngle = swirlAmt * (0.6 + aSpeed * 0.4);
     float c = cos(swirlAngle);
     float s = sin(swirlAngle);
     mixedPos.xz = mat2(c, -s, s, c) * mixedPos.xz;
 
-    // Gentle living concert breeze + subtle bass radial breath
-    float bassPulse = 1.0 + uAudioBass * (0.025 + isGarland * 0.025) * eased;
+    // Gentle inward blossom settle as each tier is born during the opening spiral climb
+    float birthExpand = 1.0 + (1.0 - growthReveal) * 0.22 * isGrowingPhase;
+    mixedPos.xz *= birthExpand;
+    mixedPos.y -= (1.0 - growthReveal) * 0.35 * isGrowingPhase;
+
+    // Silky micro-breath & bass-synced expansion
+    float bassPulse = 1.0 + uAudioBass * (0.018 + isPrimaryRibbon * 0.022) * eased;
     mixedPos.xz *= bassPulse;
-    float breeze = sin(uTime * 1.25 + aPhase + mixedPos.y * 0.45) * 0.05;
-    float drift = sin(uTime * 0.62 + aPhase) * 0.26 * (1.0 - eased);
-    mixedPos.x += breeze * eased + drift;
-    mixedPos.z += cos(uTime * 1.05 + aPhase) * 0.045 * eased;
+    float microSway = sin(uTime * 1.05 + aPhase + mixedPos.y * 0.42) * 0.032;
+    float nebulaDrift = sin(uTime * 0.58 + aPhase) * 0.28 * (1.0 - eased);
+    mixedPos.x += microSway * eased + nebulaDrift;
+    mixedPos.z += cos(uTime * 0.92 + aPhase) * 0.03 * eased;
 
-    // Rising musical encore luminescence wave sweeping gracefully from tree base to star apex
-    float encoreWave = exp(-pow(fract(aTier - uTime * (0.26 + uAudioEnergy * 0.16)) - 0.5, 2.0) * 34.0);
-    float waveBoost = encoreWave * (0.34 + uAudioEnergy * 0.52 + uAudioBass * 0.35);
+    // Ascending gossamer light wave traveling gracefully up the spiral ribbon
+    float riseWave = exp(-pow(fract(aTier - uTime * (0.21 + uAudioEnergy * 0.14)) - 0.5, 2.0) * 32.0);
+    float waveBoost = riseWave * (0.28 + uAudioEnergy * 0.44 + uAudioBass * 0.28) + growthCrest * 0.95;
 
-    // Luminous twinkling bokeh rhythm
-    float twinkle = 0.72 + 0.28 * sin(uTime * (1.1 + aSpeed * 0.95) + aPhase * 3.2);
-    vSparkle = max(isSparkle, isGarland * 0.85) * twinkle;
+    // Crisp diamond scintillation
+    float twinkleRaw = sin(uTime * (1.35 + aSpeed * 1.55) + aPhase * 4.7);
+    float diamondGlint = pow(max(0.0, twinkleRaw), 4.0);
+    float twinkle = 0.66 + 0.34 * (0.5 + 0.5 * twinkleRaw);
 
-    // Radiant yet refined luminance (garlands & wave catch gentle bloom; inner needles stay silky)
-    float brightness = 0.78 + isGarland * 0.42 + isSparkle * twinkle * 0.28 + waveBoost;
-    vColor = baseCol * brightness + uColorGold * (waveBoost * 0.22);
+    vSparkle = max(max(isGoldFiligree, isPrimaryRibbon * diamondGlint * 0.85), growthCrest * 0.9) * twinkle;
 
-    vAlpha = mix(0.58, 0.86, eased) * (0.76 + 0.24 * twinkle) * (0.74 + isGarland * 0.26);
+    float layerBrightness = isPrimaryRibbon * (0.98 + diamondGlint * 0.48)
+                          + isGoldFiligree * (1.04 + diamondGlint * 0.54)
+                          + isVeilFrost * 0.66
+                          + isVeilMid * 0.48
+                          + (1.0 - isPrimaryRibbon - isGoldFiligree - isVeilFrost - isVeilMid) * 0.34;
+
+    vColor = baseCol * (layerBrightness + waveBoost * (0.55 + isPrimaryRibbon * 0.45))
+           + uColorGold * (waveBoost * 0.22 * isPrimaryRibbon + growthCrest * 0.45);
+
+    float layerAlpha = isPrimaryRibbon * 0.72
+                     + isGoldFiligree * 0.78
+                     + isVeilFrost * 0.44
+                     + isVeilMid * 0.28
+                     + (1.0 - isPrimaryRibbon - isGoldFiligree - isVeilFrost - isVeilMid) * 0.18;
+
+    vAlpha = mix(layerAlpha * 0.78, layerAlpha, eased) * (0.72 + 0.28 * twinkle) * growthReveal;
 
     vec4 mvPosition = modelViewMatrix * vec4(mixedPos, 1.0);
     gl_Position = projectionMatrix * mvPosition;
 
-    float sizeBase = mix(12.5, 19.5, max(isSparkle, isGarland)) * aScale * (1.0 + waveBoost * 0.24);
-    gl_PointSize = clamp(sizeBase * uPixelRatio * (1.0 / max(1.1, -mvPosition.z)), 1.3, 19.0);
+    float sizeBase = mix(7.2, 12.2, max(isPrimaryRibbon * 0.72, isGoldFiligree))
+                   * aScale
+                   * (1.0 + diamondGlint * 0.26 + waveBoost * 0.22);
+    gl_PointSize = clamp(sizeBase * uPixelRatio * (1.0 / max(1.2, -mvPosition.z)), 1.05, 9.5) * step(0.005, growthReveal);
   }
 `;
 
@@ -93,24 +128,25 @@ const fragmentShader = /* glsl */ `
   varying float vAlpha;
 
   void main() {
+    if (vAlpha <= 0.008) discard;
     vec2 uv = gl_PointCoord - 0.5;
     float dist = length(uv);
     if (dist > 0.5) discard;
 
-    // Silky glowing stardust core + soft bokeh halo
-    float core = exp(-dist * 7.2);
-    float halo = smoothstep(0.5, 0.08, dist) * 0.62;
-    float baseShape = core + halo * 0.58;
+    // Razor-fine diamond pinpoint core + silky gossamer micro-halo
+    float core = exp(-dist * 10.8);
+    float halo = smoothstep(0.5, 0.06, dist) * 0.38;
+    float baseShape = core + halo * 0.46;
 
-    // Delicate 4-point star glint strictly on outer sparkles & golden garlands
-    float starCross = exp(-abs(uv.x) * 20.0) * exp(-abs(uv.y) * 5.2)
-                    + exp(-abs(uv.y) * 20.0) * exp(-abs(uv.x) * 5.2);
+    // Delicate optical 4-point diamond star glint strictly on sparkling filigree & hem highlights
+    float starCross = exp(-abs(uv.x) * 26.0) * exp(-abs(uv.y) * 5.8)
+                    + exp(-abs(uv.y) * 26.0) * exp(-abs(uv.x) * 5.8);
 
-    float shape = mix(baseShape, max(baseShape, starCross * 0.48), vSparkle);
+    float shape = mix(baseShape, max(baseShape, starCross * 0.52), vSparkle);
     float alpha = clamp(shape * vAlpha, 0.0, 1.0);
-    if (alpha < 0.015) discard;
+    if (alpha < 0.01) discard;
 
-    vec3 finalCol = vColor + vec3(0.28, 0.26, 0.3) * (core * (0.2 + vSparkle * 0.34));
+    vec3 finalCol = vColor + vec3(0.32, 0.3, 0.34) * (core * (0.18 + vSparkle * 0.42));
     gl_FragColor = vec4(finalCol, alpha);
   }
 `;
@@ -132,6 +168,7 @@ export const Foliage: React.FC<FoliageProps> = ({ data, busRef, theme }) => {
 
   const uniforms = useMemo(
     () => ({
+      uGrowth: { value: 0 },
       uProgress: { value: 1 },
       uTime: { value: 0 },
       uPixelRatio: { value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio, 2) : 1 },
@@ -141,7 +178,7 @@ export const Foliage: React.FC<FoliageProps> = ({ data, busRef, theme }) => {
       uColorMid: { value: new THREE.Color(theme.foliage.mid) },
       uColorFrost: { value: new THREE.Color(theme.foliage.frost) },
       uColorSparkle: { value: new THREE.Color(theme.foliage.sparkle) },
-      uColorGold: { value: new THREE.Color('#FDE68A') },
+      uColorGold: { value: new THREE.Color(theme.ribbon.secondary) },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
@@ -194,8 +231,9 @@ export const Foliage: React.FC<FoliageProps> = ({ data, busRef, theme }) => {
   useFrame(({ clock, gl }, delta) => {
     if (!shaderRef.current) return;
     const u = shaderRef.current.uniforms;
-    const { progress, audioEnergy, audioBass } = busRef.current;
+    const { growthProgress, progress, audioEnergy, audioBass } = busRef.current;
 
+    u.uGrowth.value = growthProgress;
     u.uProgress.value = progress;
     u.uTime.value = clock.getElapsedTime();
     u.uPixelRatio.value = gl.getPixelRatio();
@@ -207,7 +245,7 @@ export const Foliage: React.FC<FoliageProps> = ({ data, busRef, theme }) => {
     _targetMid.set(theme.foliage.mid);
     _targetFrost.set(theme.foliage.frost);
     _targetSparkle.set(theme.foliage.sparkle);
-    _targetGold.set(theme.id === 'frozen' ? '#E0F7FF' : theme.id === 'volt' ? '#FDE68A' : '#FFE4B5');
+    _targetGold.set(theme.ribbon.secondary);
 
     u.uColorDeep.value.lerp(_targetDeep, blend);
     u.uColorMid.value.lerp(_targetMid, blend);

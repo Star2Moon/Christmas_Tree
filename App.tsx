@@ -7,6 +7,7 @@ import { Upload } from 'lucide-react';
 import { SceneStage } from './components/SceneStage';
 import { ControlDock } from './components/ControlDock';
 import { PhotoLightbox } from './components/PhotoLightbox';
+import { GestureAimCursor } from './components/GestureAimCursor';
 import { gestureService } from './services/gestureService';
 import { frozenAudioService } from './services/audioService';
 import {
@@ -19,14 +20,13 @@ import {
 import bundledGiftAssets from 'virtual:bundled-gift-assets';
 import { detectSoftwareWebGL } from './utils/geometry';
 import { THEMES } from './utils/themes';
-import { AnimationBus, HandGestureState, PhotoItem, ThemeId, TopperStyle } from './types';
+import { AnimationBus, HandGestureState, PhotoItem, ThemeId } from './types';
 
 export default function App() {
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
 
-  // Theme & Topper State (Defaults to Romance City Crystal + 100,000V Crystal Lightning Topper)
+  // Theme State (Defaults to Obsidian Rose & Champagne Dust)
   const [themeId, setThemeId] = useState<ThemeId>('romance');
-  const [topperStyle, setTopperStyle] = useState<TopperStyle>('lightning');
   const theme = THEMES[themeId];
 
   const isGiftMode = bundledGiftAssets.isGiftMode;
@@ -70,25 +70,34 @@ export default function App() {
   const [gestureUi, setGestureUi] = useState<HandGestureState>({
     detected: false,
     isOpen: false,
+    isPinching: false,
     isPointing: false,
     swipeVelocityX: 0,
     focusedPhotoIndex: null,
+    hoveredPhotoIndex: null,
     handPosition: { x: 0, y: 0 },
+    aimPosition: { x: 0, y: 0 },
   });
 
-  // Shared 60fps animation & audio reactivity bus (mutated in-place, zero React re-renders!)
+  // Shared 60fps animation & audio reactivity bus (mutated in-place, zero React re-renders)
   const busRef = useRef<AnimationBus>({
+    growthProgress: 0,
+    introReplayNonce: 0,
     progress: 1,
     targetProgress: 1,
     manualExploded: false,
     pointerHoldExplode: false,
     handDetected: false,
     handOpen: false,
+    handPinching: false,
+    handPinchStrength: 0,
     handPointing: false,
     handPosition: { x: 0, y: 0 },
+    handAimPos: { x: 0, y: 0 },
     handPendingDeltaX: 0,
     handVelocityX: 0,
     handSwipeDir: 0,
+    gestureHoveredIndex: null,
     gestureFocusedIndex: null,
     lightboxOpen: false,
     autoRotate: true,
@@ -128,6 +137,7 @@ export default function App() {
     const isOpen = activePhotoIndex !== null;
     busRef.current.lightboxOpen = isOpen;
     if (isOpen) {
+      busRef.current.gestureHoveredIndex = null;
       busRef.current.gestureFocusedIndex = null;
     }
   }, [activePhotoIndex]);
@@ -143,7 +153,6 @@ export default function App() {
     const unlockBundledAudio = (ev: Event) => {
       if (audioAutoUnlockedRef.current) return;
       const target = ev.target as HTMLElement | null;
-      // Avoid double-toggling if the very first click was the speaker button itself
       if (target?.closest('[data-audio-toggle="true"]')) {
         audioAutoUnlockedRef.current = true;
         return;
@@ -175,7 +184,6 @@ export default function App() {
     };
   }, []);
 
-  // Import user photo folder (replaces 100% of default postcards)
   const applyUserFiles = useCallback(
     (files: File[], customFolderName?: string) => {
       const nextItems = buildPhotoItemsFromFiles(files, customFolderName);
@@ -194,23 +202,22 @@ export default function App() {
 
       const shownCount = Math.min(nextItems.length, 120);
       if (nextItems.length > 120) {
-        showNotice(`已导入 ${nextItems.length} 张照片，树身悬挂前 ${shownCount} 张票根相框，相册可浏览全部`);
+        showNotice(`已导入 ${nextItems.length} 张照片，树身悬挂前 ${shownCount} 张原图拍立得，相册可浏览全部`);
       } else {
-        showNotice(`已从「${label}」导入全部 ${nextItems.length} 张照片，化作罗曼城纪念票根挂满舞台`);
+        showNotice(`已从「${label}」导入全部 ${nextItems.length} 张原图拍立得挂满主树`);
       }
       frozenAudioService.playReformChime();
     },
     [showNotice]
   );
 
-  // Import local song (e.g., 汪苏泷《因为了解》)
   const applyUserAudioFile = useCallback(
     async (file: File) => {
       try {
         const title = await frozenAudioService.loadLocalAudioFile(file);
         setAudioEnabled(true);
         setHasCustomAudio(true);
-        showNotice(`正在播放《${title}》· 全场粉色灯海与舞台追光已进入实时声光律动`);
+        showNotice(`正在播放《${title}》· 星河与烟花已进入实时声光律动`);
       } catch {
         showNotice('音频文件加载失败，请确认格式为 MP3 / FLAC / WAV / M4A');
       }
@@ -243,7 +250,6 @@ export default function App() {
     e.target.value = '';
   };
 
-  // Drag & Drop whole photo folders AND/OR audio files (disabled in pure Gift Showcase mode)
   const handleDragOver = (e: React.DragEvent) => {
     if (isGiftMode) return;
     e.preventDefault();
@@ -278,6 +284,13 @@ export default function App() {
     frozenAudioService.playPhotoFocusChime();
   }, []);
 
+  const handleReplayIntro = useCallback(() => {
+    setIsExploded(false);
+    busRef.current.manualExploded = false;
+    busRef.current.introReplayNonce += 1;
+    frozenAudioService.playReformChime();
+  }, []);
+
   const handleToggleExplode = useCallback(() => {
     setIsExploded((prev) => {
       const next = !prev;
@@ -291,7 +304,7 @@ export default function App() {
     });
   }, []);
 
-  // Keyboard shortcuts: H = Hide/Show HUD, Space = Toggle Explode, F = Launch Encore Fireworks
+  // Keyboard shortcuts: H = Hide/Show HUD, Space = Toggle Explode, F = Launch Fireworks, R = Replay Opening Growth
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (activePhotoIndex !== null) return;
@@ -300,6 +313,8 @@ export default function App() {
         setDockCollapsed((prev) => !prev);
       } else if (e.key === 'f' || e.key === 'F') {
         handleTriggerFireworks();
+      } else if (e.key === 'r' || e.key === 'R') {
+        handleReplayIntro();
       } else if (e.code === 'Space') {
         e.preventDefault();
         handleToggleExplode();
@@ -307,9 +322,9 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activePhotoIndex, handleToggleExplode, handleTriggerFireworks]);
+  }, [activePhotoIndex, handleReplayIntro, handleToggleExplode, handleTriggerFireworks]);
 
-  // Camera & Hand Gesture lifecycle
+  // Camera & Spatial Hand Gesture lifecycle
   const stopCameraLoop = useCallback(() => {
     cameraSessionRef.current += 1;
     if (detectRafRef.current !== null) {
@@ -321,123 +336,164 @@ export default function App() {
     setCameraLoading(false);
     busRef.current.handDetected = false;
     busRef.current.handOpen = false;
+    busRef.current.handPinching = false;
+    busRef.current.handPinchStrength = 0;
     busRef.current.handPointing = false;
     busRef.current.handPendingDeltaX = 0;
     busRef.current.handVelocityX = 0;
     busRef.current.handSwipeDir = 0;
+    busRef.current.gestureHoveredIndex = null;
     busRef.current.gestureFocusedIndex = null;
     setGestureUi({
       detected: false,
       isOpen: false,
+      isPinching: false,
       isPointing: false,
       swipeVelocityX: 0,
       focusedPhotoIndex: null,
+      hoveredPhotoIndex: null,
       handPosition: { x: 0, y: 0 },
+      aimPosition: { x: 0, y: 0 },
     });
   }, []);
 
-  const handleToggleCamera = useCallback(async () => {
-    if (cameraActive) {
-      stopCameraLoop();
-      showNotice('已关闭摄像头手势控制');
-      return;
-    }
+  const startCameraLoop = useCallback(
+    async (isAutoStart = false) => {
+      if (!videoRef.current) return;
 
-    if (!videoRef.current) return;
+      const sessionId = ++cameraSessionRef.current;
 
-    const sessionId = ++cameraSessionRef.current;
-
-    try {
-      setCameraLoading(true);
-      await gestureService.initialize();
-      if (cameraSessionRef.current !== sessionId) return;
-      await gestureService.setupCamera(videoRef.current);
-      if (cameraSessionRef.current !== sessionId) {
-        gestureService.stopCamera();
-        return;
-      }
-      setCameraActive(true);
-      setCameraLoading(false);
-      showNotice('手势已开启：左右滑转树 · 单伸食指放大照片并挥手切图 · 张掌绽放 · 握拳成树');
-
-      let lastUiSync = 0;
-
-      const loop = async () => {
+      try {
+        setCameraLoading(true);
+        await gestureService.initialize();
         if (cameraSessionRef.current !== sessionId) return;
-        try {
-          const result = await gestureService.detect();
+        await gestureService.setupCamera(videoRef.current);
+        if (cameraSessionRef.current !== sessionId) {
+          gestureService.stopCamera();
+          return;
+        }
+        setCameraActive(true);
+        setCameraLoading(false);
+        if (!isAutoStart) {
+          showNotice('手势已开启：张掌散开星云 · 移动星芒光标瞄准照片并捏合抓取 · 松手放回 · 握拳聚树');
+        }
+
+        let lastUiSync = 0;
+
+        const loop = async () => {
           if (cameraSessionRef.current !== sessionId) return;
-          const now = performance.now();
+          try {
+            const result = await gestureService.detect();
+            if (cameraSessionRef.current !== sessionId) return;
+            const now = performance.now();
 
-          if (result) {
-            busRef.current.handDetected = true;
-            busRef.current.handOpen = result.isOpen;
-            busRef.current.handPointing = result.isPointing;
-            busRef.current.handPosition = result.position;
-            busRef.current.handPendingDeltaX += result.deltaX;
-            busRef.current.handVelocityX = result.velocityX;
-            if (result.swipeDir !== 0) {
-              busRef.current.handSwipeDir = result.swipeDir;
-            }
+            if (result) {
+              busRef.current.handDetected = true;
+              busRef.current.handOpen = result.isOpen;
+              busRef.current.handPinching = result.isPinching;
+              busRef.current.handPinchStrength = result.pinchStrength;
+              busRef.current.handPointing = result.isPointing;
+              busRef.current.handPosition = result.position;
+              busRef.current.handAimPos = result.aimPosition;
+              busRef.current.handPendingDeltaX += result.deltaX;
+              busRef.current.handVelocityX = result.velocityX;
+              if (result.swipeDir !== 0) {
+                busRef.current.handSwipeDir = result.swipeDir;
+              }
 
-            if (!result.isPointing && result.isOpen !== lastHandOpenRef.current) {
-              lastHandOpenRef.current = result.isOpen;
-              if (result.isOpen) {
-                busRef.current.fireworkBurstNonce += 1;
-                frozenAudioService.playUnleashChime();
-              } else {
-                frozenAudioService.playReformChime();
+              if (
+                busRef.current.growthProgress >= 0.92 &&
+                !result.isPinching &&
+                !result.isPointing &&
+                result.isOpen !== lastHandOpenRef.current
+              ) {
+                lastHandOpenRef.current = result.isOpen;
+                if (result.isOpen) {
+                  busRef.current.fireworkBurstNonce += 1;
+                  frozenAudioService.playUnleashChime();
+                } else {
+                  frozenAudioService.playReformChime();
+                }
+              }
+
+              if (now - lastUiSync > 140) {
+                lastUiSync = now;
+                setGestureUi({
+                  detected: true,
+                  isOpen: result.isOpen,
+                  isPinching: result.isPinching,
+                  isPointing: result.isPointing,
+                  swipeVelocityX: result.velocityX,
+                  focusedPhotoIndex: busRef.current.gestureFocusedIndex,
+                  hoveredPhotoIndex: busRef.current.gestureHoveredIndex,
+                  handPosition: result.position,
+                  aimPosition: result.aimPosition,
+                  opennessRatio: result.opennessRatio,
+                });
+              }
+            } else {
+              busRef.current.handDetected = false;
+              busRef.current.handPinching = false;
+              busRef.current.handPinchStrength = 0;
+              busRef.current.handPointing = false;
+              busRef.current.handVelocityX = 0;
+              busRef.current.handSwipeDir = 0;
+              if (now - lastUiSync > 220) {
+                lastUiSync = now;
+                setGestureUi((prev) =>
+                  prev.detected || prev.isPinching || prev.focusedPhotoIndex !== null
+                    ? {
+                        ...prev,
+                        detected: false,
+                        isPinching: false,
+                        isPointing: false,
+                        swipeVelocityX: 0,
+                        focusedPhotoIndex: null,
+                        hoveredPhotoIndex: null,
+                      }
+                    : prev
+                );
               }
             }
-
-            if (now - lastUiSync > 140) {
-              lastUiSync = now;
-              setGestureUi({
-                detected: true,
-                isOpen: result.isOpen,
-                isPointing: result.isPointing,
-                swipeVelocityX: result.velocityX,
-                focusedPhotoIndex: busRef.current.gestureFocusedIndex,
-                handPosition: result.position,
-                opennessRatio: result.opennessRatio,
-              });
-            }
-          } else {
-            busRef.current.handDetected = false;
-            busRef.current.handPointing = false;
-            busRef.current.handVelocityX = 0;
-            busRef.current.handSwipeDir = 0;
-            if (now - lastUiSync > 220) {
-              lastUiSync = now;
-              setGestureUi((prev) =>
-                prev.detected || prev.isPointing || prev.focusedPhotoIndex !== null
-                  ? {
-                      ...prev,
-                      detected: false,
-                      isPointing: false,
-                      swipeVelocityX: 0,
-                      focusedPhotoIndex: null,
-                    }
-                  : prev
-              );
-            }
+          } catch {
+            // Ignore single-frame inference hiccups
           }
-        } catch {
-          // Ignore single-frame inference hiccups
-        }
 
-        if (cameraSessionRef.current === sessionId) {
-          detectRafRef.current = requestAnimationFrame(loop);
-        }
-      };
+          if (cameraSessionRef.current === sessionId) {
+            detectRafRef.current = requestAnimationFrame(loop);
+          }
+        };
 
-      detectRafRef.current = requestAnimationFrame(loop);
-    } catch (err) {
-      console.error('Camera initialization failed:', err);
+        detectRafRef.current = requestAnimationFrame(loop);
+      } catch (err) {
+        console.warn('Camera initialization skipped or failed:', err);
+        stopCameraLoop();
+        if (!isAutoStart) {
+          showNotice('无法访问摄像头或模型加载失败，您仍可使用鼠标拖拽与底部按钮畅享体验');
+        }
+      }
+    },
+    [showNotice, stopCameraLoop]
+  );
+
+  // Automatically start spatial hand gesture tracking right on page entry (no manual click needed)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void startCameraLoop(true);
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [startCameraLoop]);
+
+  const handleToggleCamera = useCallback(async () => {
+    if (cameraActive || cameraLoading) {
       stopCameraLoop();
-      showNotice('无法访问摄像头或模型加载失败，您仍可使用鼠标拖拽与底部按钮畅享体验');
+      showNotice('已关闭空间手势控制');
+      return;
     }
-  }, [cameraActive, showNotice, stopCameraLoop]);
+    await startCameraLoop(false);
+  }, [cameraActive, cameraLoading, showNotice, startCameraLoop, stopCameraLoop]);
 
   const handleToggleAudio = useCallback(() => {
     audioAutoUnlockedRef.current = true;
@@ -445,7 +501,7 @@ export default function App() {
       const next = !prev;
       frozenAudioService.setEnabled(next);
       if (next && !hasCustomAudio && !isGiftMode) {
-        showNotice('已开启 A 大调钢琴伴奏 · 点击「音乐」或拖入音频可播放本地曲目');
+        showNotice('已开启钢琴伴奏 · 点击「音乐」或拖入音频可播放本地曲目');
       }
       return next;
     });
@@ -490,7 +546,7 @@ export default function App() {
         className="hidden"
       />
 
-      {/* Full-Viewport 3D WebGL Concert Canvas */}
+      {/* Full-Viewport 3D WebGL Canvas */}
       {!webglLost ? (
         <Canvas
           className="w-full h-full"
@@ -513,12 +569,11 @@ export default function App() {
             });
           }}
         >
-          <PerspectiveCamera makeDefault position={[0, 2.8, 22.4]} fov={46} near={0.1} far={150} />
+          <PerspectiveCamera makeDefault position={[0, 3.6, 23.2]} fov={45} near={0.1} far={150} />
           <Suspense fallback={null}>
             <SceneStage
               busRef={busRef}
               theme={theme}
-              topperStyle={topperStyle}
               photos={photos}
               isSoftwareGl={isSoftwareGl}
               onSelectPhoto={handleSelectPhoto}
@@ -528,7 +583,7 @@ export default function App() {
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center">
           <h2 className="text-2xl font-display font-semibold mb-2">WebGL 上下文暂时中断</h2>
-          <p className="text-sm opacity-75 mb-4">点击下方按钮重新唤醒罗曼城演唱会舞台</p>
+          <p className="text-sm opacity-75 mb-4">点击下方按钮重新唤醒三维画卷</p>
           <button
             type="button"
             onClick={() => setWebglLost(false)}
@@ -539,17 +594,21 @@ export default function App() {
         </div>
       )}
 
-      {/* Minimalist French Editorial Masthead (single-line serif, fades out cleanly in Zen mode) */}
+      {/* Spatial Hand Star Aiming Cursor (only visible while hand is actively tracked) */}
+      <GestureAimCursor busRef={busRef} theme={theme} />
+
+      {/* Minimalist Couture Italic Serif Masthead (fades out cleanly in Zen mode) */}
       <div
         className={`fixed top-7 left-8 z-20 pointer-events-none select-none transition-opacity duration-500 ${
           dockCollapsed ? 'opacity-0' : 'opacity-90'
         }`}
       >
         <h1
-          className="text-2xl md:text-[28px] font-medium tracking-[0.04em] leading-tight whitespace-nowrap"
+          className="text-2xl md:text-[31px] italic font-normal tracking-[0.06em] leading-tight whitespace-nowrap"
           style={{
             color: theme.ui.titleColor,
             fontFamily: '"Playfair Display", Georgia, serif',
+            textShadow: '0 2px 18px rgba(244, 218, 178, 0.16)',
           }}
         >
           Happy New Year
@@ -572,11 +631,11 @@ export default function App() {
         </div>
       )}
 
-      {/* Fullscreen Drag-and-Drop Overlay for BOTH Photo Folders & Local Songs */}
+      {/* Fullscreen Drag-and-Drop Overlay for Photo Folders & Local Songs */}
       {isDraggingAsset && (
         <div
           className="fixed inset-0 z-30 flex items-center justify-center p-8 pointer-events-none"
-          style={{ backgroundColor: 'rgba(14, 6, 28, 0.86)' }}
+          style={{ backgroundColor: 'rgba(8, 5, 12, 0.86)' }}
         >
           <div
             className="flex flex-col items-center gap-3 px-10 py-8 rounded-2xl border-2 border-dashed text-center"
@@ -584,10 +643,10 @@ export default function App() {
           >
             <Upload className="w-10 h-10" style={{ color: theme.ui.accent }} />
             <p className="text-xl font-display font-semibold" style={{ color: theme.ui.titleColor }}>
-              松开即可导入照片文件夹或《因为了解》音频
+              松开即可导入照片文件夹或本地音乐
             </p>
             <p className="text-sm" style={{ color: theme.ui.mutedText }}>
-              照片将自动生成罗曼城纪念票根挂满树身 · 音频将开启全场灯光与粉色灯海声光律动
+              原图拍立得将自动挂满主树 · 音乐将开启实时三频烟花与星河律动
             </p>
           </div>
         </div>
@@ -598,15 +657,12 @@ export default function App() {
         theme={theme}
         themeId={themeId}
         onSelectTheme={setThemeId}
-        topperStyle={topperStyle}
-        onToggleTopper={() =>
-          setTopperStyle((prev) => (prev === 'lightning' ? 'star' : 'lightning'))
-        }
         onPickFolder={() => folderInputRef.current?.click()}
         onPickFiles={() => filesInputRef.current?.click()}
         onPickAudio={() => audioInputRef.current?.click()}
         isExploded={isExploded}
         onToggleExplode={handleToggleExplode}
+        onReplayIntro={handleReplayIntro}
         onTriggerFireworks={handleTriggerFireworks}
         cameraActive={cameraActive}
         cameraLoading={cameraLoading}

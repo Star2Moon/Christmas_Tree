@@ -6,25 +6,21 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 
-import { AnimationBus, PhotoItem, TopperStyle, TreeThemeConfig } from '../types';
+import { AnimationBus, PhotoItem, TreeThemeConfig } from '../types';
 import { generateTreeData } from '../utils/geometry';
 import { frozenAudioService } from '../services/audioService';
 import { ConcertBackdrop } from './ConcertBackdrop';
-import { SculptedTreeCore } from './SculptedTreeCore';
 import { Foliage } from './Foliage';
-import { Ornaments } from './Ornaments';
 import { Polaroids } from './Polaroids';
 import { CrystalStarTopper } from './CrystalStarTopper';
-import { AuroraRibbon } from './AuroraRibbon';
+import { SpiralGrowthComet } from './SpiralGrowthComet';
 import { IcePedestal } from './IcePedestal';
 import { Snowfall } from './Snowfall';
-import { SuLongDolls } from './SuLongDolls';
 import { EncoreFireworks } from './EncoreFireworks';
 
 interface SceneStageProps {
   busRef: React.MutableRefObject<AnimationBus>;
   theme: TreeThemeConfig;
-  topperStyle: TopperStyle;
   photos: PhotoItem[];
   isSoftwareGl: boolean;
   onSelectPhoto: (index: number) => void;
@@ -33,10 +29,10 @@ interface SceneStageProps {
 const _bgColor = new THREE.Color();
 const _fogColor = new THREE.Color();
 
-/**
- * Zero-dependency procedural studio reflection map (RoomEnvironment + PMREMGenerator)
- * plus smoothly animated background & horizon-matched FogExp2.
- */
+// Smooth cubic ease-in-out for the 3.8s opening spiral-comet tree growth ritual
+const easeInOutCubic = (x: number): number =>
+  x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+
 const StudioAtmosphere: React.FC<{ theme: TreeThemeConfig }> = ({ theme }) => {
   const { gl, scene } = useThree();
 
@@ -55,7 +51,6 @@ const StudioAtmosphere: React.FC<{ theme: TreeThemeConfig }> = ({ theme }) => {
       envRT.dispose();
       scene.environment = null;
     };
-    // Initialize environment once per WebGL context
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl, scene]);
 
@@ -78,7 +73,6 @@ const StudioAtmosphere: React.FC<{ theme: TreeThemeConfig }> = ({ theme }) => {
 export const SceneStage: React.FC<SceneStageProps> = ({
   busRef,
   theme,
-  topperStyle,
   photos,
   isSoftwareGl,
   onSelectPhoto,
@@ -89,32 +83,61 @@ export const SceneStage: React.FC<SceneStageProps> = ({
   const swipeInertiaRef = useRef(0);
   const lastStableTargetRef = useRef(1);
 
-  // Grand 38,000-particle stardust nebula tree with dual champagne-gold spiral light-chain garlands
-  const foliageData = useMemo(() => generateTreeData(38000), []);
+  // Opening spiral-comet growth clock (~3.85s ritual after a 0.25s star-sea prelude)
+  const introTimerRef = useRef(0);
+  const lastReplayNonceRef = useRef(0);
+
+  // 60,000-particle pure translucent diamond-dust 5.2-turn spiral ribbon tree
+  const foliageData = useMemo(
+    () => generateTreeData(isSoftwareGl ? 28000 : 60000),
+    [isSoftwareGl]
+  );
 
   useFrame((state, delta) => {
     const bus = busRef.current;
-    const isPhotoZoomActive = bus.handPointing || bus.gestureFocusedIndex !== null;
+    const dt = Math.min(delta, 0.08);
 
-    // 0. Real-time Multi-Band Audio Reactivity (feeds fireworks onset choreography, ribbon, dolls & crystal pulse)
+    // 0A. Opening Spiral-Comet Growth Ritual (0 -> 1)
+    if (bus.introReplayNonce !== lastReplayNonceRef.current) {
+      lastReplayNonceRef.current = bus.introReplayNonce;
+      introTimerRef.current = 0;
+      bus.growthProgress = 0;
+      bus.progress = 1;
+      lastStableTargetRef.current = 1;
+    }
+
+    if (bus.growthProgress < 1) {
+      introTimerRef.current += dt;
+      const rawT = Math.max(0, Math.min(1, (introTimerRef.current - 0.22) / 3.65));
+      bus.growthProgress = rawT >= 1 ? 1 : easeInOutCubic(rawT);
+    }
+
+    const isPhotoZoomActive =
+      bus.handPinching || bus.handPointing || bus.gestureFocusedIndex !== null;
+
+    // 0B. Real-time Multi-Band Audio Reactivity
     const metrics = frozenAudioService.sampleMetrics();
     bus.audioPlaying = metrics.isPlaying;
-    bus.audioEnergy = THREE.MathUtils.damp(bus.audioEnergy, metrics.energy, 8, delta);
-    bus.audioBass = THREE.MathUtils.damp(bus.audioBass, metrics.bass, 12, delta);
-    bus.audioMid = THREE.MathUtils.damp(bus.audioMid, metrics.mid, 11, delta);
-    bus.audioHigh = THREE.MathUtils.damp(bus.audioHigh, metrics.high, 14, delta);
+    bus.audioEnergy = THREE.MathUtils.damp(bus.audioEnergy, metrics.energy, 8, dt);
+    bus.audioBass = THREE.MathUtils.damp(bus.audioBass, metrics.bass, 12, dt);
+    bus.audioMid = THREE.MathUtils.damp(bus.audioMid, metrics.mid, 11, dt);
+    bus.audioHigh = THREE.MathUtils.damp(bus.audioHigh, metrics.high, 14, dt);
     bus.audioBassOnset = metrics.bassOnset;
     bus.audioMidOnset = metrics.midOnset;
     bus.audioHighOnset = metrics.highOnset;
-    bus.audioChorus = THREE.MathUtils.damp(bus.audioChorus, metrics.chorus, 2.4, delta);
+    bus.audioChorus = THREE.MathUtils.damp(bus.audioChorus, metrics.chorus, 2.4, dt);
 
     if (coreLightRef.current) {
-      coreLightRef.current.intensity = 3.1 + bus.audioBass * 2.2 + bus.audioEnergy * 1.1;
+      coreLightRef.current.intensity =
+        (2.1 + bus.audioBass * 1.6 + bus.audioEnergy * 0.8) * bus.growthProgress;
     }
 
-    // 1. Morph Progress (frozen while inspecting a 3D gesture-focused photo so pointing never morphs the tree)
+    // 1. Morph Progress (strictly frozen while pinching/inspecting a 3D photo so nebula NEVER collapses on pinch!)
     let target = lastStableTargetRef.current;
-    if (!isPhotoZoomActive) {
+    if (bus.growthProgress < 0.92) {
+      target = 1;
+      lastStableTargetRef.current = 1;
+    } else if (!isPhotoZoomActive) {
       if (bus.handDetected) {
         target = bus.handOpen ? 0 : 1;
       } else if (bus.manualExploded || bus.pointerHoldExplode) {
@@ -125,8 +148,8 @@ export const SceneStage: React.FC<SceneStageProps> = ({
       lastStableTargetRef.current = target;
     }
 
-    const dampLambda = target < bus.progress ? 4.4 : 2.1;
-    bus.progress = THREE.MathUtils.damp(bus.progress, target, dampLambda, delta);
+    const dampLambda = target < bus.progress ? 4.4 : 2.2;
+    bus.progress = THREE.MathUtils.damp(bus.progress, target, dampLambda, dt);
 
     // 2. Direct-follow palm-swipe rotation + silky inertial flick glide
     if (treeGroupRef.current) {
@@ -134,41 +157,45 @@ export const SceneStage: React.FC<SceneStageProps> = ({
       bus.handPendingDeltaX = 0;
 
       if (isPhotoZoomActive) {
-        // Serene stationary backdrop while 3D photo is zoomed in front of camera
-        swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 8.5, delta);
+        swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 9.0, dt);
       } else {
-        // Direct 1:1 horizontal palm follow (moving hand right spins front of tree right)
+        // Gentle damping when hovering a photo target so aiming stays steady before pinching
+        const steerGain = bus.gestureHoveredIndex !== null ? 1.35 : 3.65;
         if (bus.handDetected && Math.abs(pendingDx) > 0) {
-          treeGroupRef.current.rotation.y += THREE.MathUtils.clamp(pendingDx * 3.85, -0.42, 0.42);
+          treeGroupRef.current.rotation.y += THREE.MathUtils.clamp(
+            pendingDx * steerGain,
+            -0.38,
+            0.38
+          );
         }
 
-        // Inject smooth physical inertia on brisk left/right palm flicks
-        if (bus.handDetected && Math.abs(bus.handVelocityX) > 0.42) {
-          const impulse = THREE.MathUtils.clamp(bus.handVelocityX * 2.15, -5.2, 5.2);
-          swipeInertiaRef.current = THREE.MathUtils.lerp(swipeInertiaRef.current, impulse, 0.36);
+        if (bus.handDetected && bus.gestureHoveredIndex === null && Math.abs(bus.handVelocityX) > 0.45) {
+          const impulse = THREE.MathUtils.clamp(bus.handVelocityX * 2.05, -4.8, 4.8);
+          swipeInertiaRef.current = THREE.MathUtils.lerp(swipeInertiaRef.current, impulse, 0.34);
         }
 
-        // Apply velvety decaying inertial glide
         if (Math.abs(swipeInertiaRef.current) > 0.002) {
-          treeGroupRef.current.rotation.y += swipeInertiaRef.current * delta;
-          swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 2.25, delta);
+          treeGroupRef.current.rotation.y += swipeInertiaRef.current * dt;
+          swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 2.35, dt);
         } else {
           swipeInertiaRef.current = 0;
         }
 
-        // Gentle idle auto-rotation when no hand is steering & no photo is hovered
         const idleSpeed =
-          bus.autoRotate && !bus.hoveredPhotoId && !bus.handDetected && Math.abs(swipeInertiaRef.current) < 0.08
-            ? 0.11
+          bus.autoRotate &&
+          !bus.hoveredPhotoId &&
+          !bus.handDetected &&
+          Math.abs(swipeInertiaRef.current) < 0.08
+            ? 0.12
             : 0;
-        treeGroupRef.current.rotation.y += idleSpeed * delta;
+        treeGroupRef.current.rotation.y += idleSpeed * dt;
       }
     }
 
     // 3. Subtle camera elevation parallax when hand is raised/lowered (paused during 3D photo close-up)
     if (bus.handDetected && !isPhotoZoomActive && !bus.userOrbiting && controlsRef.current) {
-      const desiredY = 2.8 + bus.handPosition.y * 4.2;
-      state.camera.position.y = THREE.MathUtils.damp(state.camera.position.y, desiredY, 2.5, delta);
+      const desiredY = 3.6 + bus.handPosition.y * 3.8;
+      state.camera.position.y = THREE.MathUtils.damp(state.camera.position.y, desiredY, 2.5, dt);
       controlsRef.current.update();
     }
   });
@@ -177,29 +204,22 @@ export const SceneStage: React.FC<SceneStageProps> = ({
     <>
       <StudioAtmosphere theme={theme} />
 
-      {/* 1. French Cream Winter-Night Moonlit Atelier & 50mm Cinema Bokeh */}
+      {/* 1. Obsidian Cosmos + Subtle Northern Aurora Curtains + Distant Alpine Horizon */}
       <ConcertBackdrop busRef={busRef} theme={theme} />
 
-      {/* 2. Restrained Distant High-Definition Champagne & Rose Fireworks */}
+      {/* 2. Classic Music-Synced 3-Band Distant Champagne & Rose Fireworks */}
       <EncoreFireworks busRef={busRef} theme={theme} />
 
-      {/* 3. Editorial 4-Point Warm-Cool Cinema Film Lighting Rig */}
-      <hemisphereLight args={[theme.scene.hemiSky, theme.scene.hemiGround, 0.78]} />
-      <directionalLight position={[13, 19, 15]} intensity={1.55} color={theme.scene.keyLightColor} />
-      <directionalLight position={[-16, 12, -14]} intensity={1.25} color={theme.scene.rimLightColor} />
+      {/* 3. Low-Key Gallery Lighting Rig */}
+      <hemisphereLight args={[theme.scene.hemiSky, theme.scene.hemiGround, 0.56]} />
+      <directionalLight position={[12, 18, 14]} intensity={1.15} color={theme.scene.keyLightColor} />
+      <directionalLight position={[-15, 11, -12]} intensity={0.85} color={theme.scene.rimLightColor} />
       <pointLight
         ref={coreLightRef}
-        position={[0, 1.5, 0]}
-        intensity={3.1}
+        position={[0, 1.4, 0]}
+        intensity={2.1}
         color={theme.scene.coreLightColor}
-        distance={16}
-        decay={2}
-      />
-      <pointLight
-        position={[4.5, -3.2, 8.5]}
-        intensity={1.45}
-        color={theme.concert.beamPrimary}
-        distance={18}
+        distance={15}
         decay={2}
       />
 
@@ -207,7 +227,7 @@ export const SceneStage: React.FC<SceneStageProps> = ({
       <OrbitControls
         ref={controlsRef}
         makeDefault
-        target={[0, 0.85, 0]}
+        target={[0, 0.45, 0]}
         enablePan={false}
         enableDamping={!isSoftwareGl}
         dampingFactor={0.055}
@@ -215,8 +235,8 @@ export const SceneStage: React.FC<SceneStageProps> = ({
         zoomSpeed={0.85}
         minDistance={8.5}
         maxDistance={36}
-        minPolarAngle={0.25}
-        maxPolarAngle={Math.PI * 0.54}
+        minPolarAngle={0.22}
+        maxPolarAngle={Math.PI * 0.53}
         onStart={() => {
           busRef.current.userOrbiting = true;
         }}
@@ -225,65 +245,30 @@ export const SceneStage: React.FC<SceneStageProps> = ({
         }}
       />
 
-      {/* 4. Hero Frosted-Satin Couture Tree, SuLong Plush Dolls, Ticket-Stub Gallery & Stage */}
+      {/* 4. Pure Translucent 60k Spiral Particle Tree + Opening Spiral Comet + Cross-Flare Star + Polaroids */}
       <group ref={treeGroupRef}>
-        <SculptedTreeCore busRef={busRef} theme={theme} isSoftwareGl={isSoftwareGl} />
         <Foliage data={foliageData} busRef={busRef} theme={theme} />
-        <CrystalStarTopper
-          busRef={busRef}
-          theme={theme}
-          topperStyle={topperStyle}
-          isSoftwareGl={isSoftwareGl}
-        />
-        <AuroraRibbon busRef={busRef} theme={theme} />
-        <Ornaments
-          type="crystal"
-          count={28}
-          busRef={busRef}
-          theme={theme}
-          isSoftwareGl={isSoftwareGl}
-        />
-        <Ornaments
-          type="bauble"
-          count={44}
-          busRef={busRef}
-          theme={theme}
-          isSoftwareGl={isSoftwareGl}
-        />
-        <Ornaments
-          type="box"
-          count={10}
-          busRef={busRef}
-          theme={theme}
-          isSoftwareGl={isSoftwareGl}
-        />
-        <Ornaments
-          type="light"
-          count={120}
-          busRef={busRef}
-          theme={theme}
-          isSoftwareGl={isSoftwareGl}
-        />
+        <SpiralGrowthComet busRef={busRef} theme={theme} />
+        <CrystalStarTopper busRef={busRef} theme={theme} isSoftwareGl={isSoftwareGl} />
         <Polaroids
           photos={photos}
           busRef={busRef}
           theme={theme}
           onSelectPhoto={onSelectPhoto}
         />
-        <SuLongDolls busRef={busRef} theme={theme} />
       </group>
 
-      {/* 4b. Seamless Dark-Pearl Mirror Ice Horizon */}
+      {/* 4b. Expansive 30,000-Particle Champagne-Gold Concentric Ripple Galaxy Floor */}
       <IcePedestal busRef={busRef} theme={theme} isSoftwareGl={isSoftwareGl} />
 
-      {/* 5. Gentle Slow-Drifting Winter Snowfall */}
-      <Snowfall count={260} theme={theme} />
+      {/* 5. Crisp 6-Point Dendritic Hexagonal Snowfall */}
+      <Snowfall count={220} theme={theme} />
 
-      {/* Calibrated Editorial Cinema Bloom & Soft Film Vignette */}
+      {/* Calibrated Cinema Bloom (threshold 1.02 strictly protects pure #FFFFFF Polaroids from any glow bleed) */}
       {!isSoftwareGl && (
         <EffectComposer multisampling={0}>
-          <Bloom luminanceThreshold={1.06} mipmapBlur intensity={0.4} radius={0.34} />
-          <Vignette eskil={false} offset={0.22} darkness={0.54} />
+          <Bloom luminanceThreshold={1.02} mipmapBlur intensity={0.56} radius={0.46} />
+          <Vignette eskil={false} offset={0.28} darkness={0.52} />
         </EffectComposer>
       )}
     </>
