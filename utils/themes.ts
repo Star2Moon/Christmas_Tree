@@ -49,7 +49,7 @@ export const THEMES: Record<ThemeId, TreeThemeConfig> = {
     ornaments: {
       crystalPalette: ['#FFFDF9', '#F5E2E8', '#F4DCBA', '#EDEAF2', '#E8CFD9'],
       baublePalette: ['#E8C2CE', '#F2D8B0', '#FCF8F4', '#DFCAD4', '#D5B0BE'],
-      boxPalette: ['#3A232E', '#B88496', '#E4CCA8', '#C9BBCF'],
+      boxPalette: ['#6E283B', '#2B1A24', '#C68B9D', '#DEC29A', '#F2EAE4'],
       lightPalette: ['#FFF9F0', '#F6DAE3', '#F5DCBA', '#FAF4EE'],
       metalness: 0.72,
       roughness: 0.24,
@@ -139,7 +139,7 @@ export const THEMES: Record<ThemeId, TreeThemeConfig> = {
     ornaments: {
       crystalPalette: ['#FFFDF6', '#F4DFB8', '#EAE0D6', '#F8F2E8', '#DCBC8E'],
       baublePalette: ['#E6C48E', '#F6E8CC', '#FCF8F2', '#CEAE82', '#E2C9BA'],
-      boxPalette: ['#1E1A18', '#8B6D4E', '#E2C69C', '#EFEAE3'],
+      boxPalette: ['#1D1815', '#8E6B45', '#DFC292', '#F3ECE1', '#5E252D'],
       lightPalette: ['#FFF7E8', '#F4DAA8', '#FAF1E2', '#EAD0B4'],
       metalness: 0.8,
       roughness: 0.22,
@@ -229,7 +229,7 @@ export const THEMES: Record<ThemeId, TreeThemeConfig> = {
     ornaments: {
       crystalPalette: ['#FFFFFF', '#C6DEF2', '#DCE0F2', '#F5F7FA', '#D2E4F0'],
       baublePalette: ['#C8DFF0', '#F0F4F8', '#B0CCE4', '#E2E2F0', '#F7F9FC'],
-      boxPalette: ['#1A2B40', '#6388AA', '#EBF0F4', '#7888A8'],
+      boxPalette: ['#1B2E48', '#5E85AA', '#ECEFF5', '#8896B8', '#A5CAE4'],
       lightPalette: ['#FAFBFD', '#D2E6F6', '#F4ECE0', '#E0E4F2'],
       metalness: 0.74,
       roughness: 0.22,

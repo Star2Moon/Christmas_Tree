@@ -11,6 +11,8 @@ import { generateTreeData } from '../utils/geometry';
 import { frozenAudioService } from '../services/audioService';
 import { ConcertBackdrop } from './ConcertBackdrop';
 import { Foliage } from './Foliage';
+import { AuroraRibbon } from './AuroraRibbon';
+import { Ornaments } from './Ornaments';
 import { Polaroids } from './Polaroids';
 import { CrystalStarTopper } from './CrystalStarTopper';
 import { SpiralGrowthComet } from './SpiralGrowthComet';
@@ -245,9 +247,38 @@ export const SceneStage: React.FC<SceneStageProps> = ({
         }}
       />
 
-      {/* 4. Pure Translucent 60k Spiral Particle Tree + Opening Spiral Comet + Cross-Flare Star + Polaroids */}
+      {/* 4. Translucent 60k Spiral Tree + Flowing Golden Organza Ribbons + Floating Charms + Base Crystal Star Lanterns + Polaroids */}
       <group ref={treeGroupRef}>
         <Foliage data={foliageData} busRef={busRef} theme={theme} />
+        <AuroraRibbon busRef={busRef} theme={theme} />
+        <Ornaments
+          type="starLantern"
+          count={12}
+          busRef={busRef}
+          theme={theme}
+          isSoftwareGl={isSoftwareGl}
+        />
+        <Ornaments
+          type="starCharm"
+          count={38}
+          busRef={busRef}
+          theme={theme}
+          isSoftwareGl={isSoftwareGl}
+        />
+        <Ornaments
+          type="bell"
+          count={32}
+          busRef={busRef}
+          theme={theme}
+          isSoftwareGl={isSoftwareGl}
+        />
+        <Ornaments
+          type="crystal"
+          count={44}
+          busRef={busRef}
+          theme={theme}
+          isSoftwareGl={isSoftwareGl}
+        />
         <SpiralGrowthComet busRef={busRef} theme={theme} />
         <CrystalStarTopper busRef={busRef} theme={theme} isSoftwareGl={isSoftwareGl} />
         <Polaroids
