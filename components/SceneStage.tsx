@@ -12,6 +12,7 @@ import { frozenAudioService } from '../services/audioService';
 import { ConcertBackdrop } from './ConcertBackdrop';
 import { Foliage } from './Foliage';
 import { AuroraRibbon } from './AuroraRibbon';
+import { CoutureTreeBows } from './CoutureTreeBows';
 import { Ornaments } from './Ornaments';
 import { Polaroids } from './Polaroids';
 import { CrystalStarTopper } from './CrystalStarTopper';
@@ -251,6 +252,7 @@ export const SceneStage: React.FC<SceneStageProps> = ({
       <group ref={treeGroupRef}>
         <Foliage data={foliageData} busRef={busRef} theme={theme} />
         <AuroraRibbon busRef={busRef} theme={theme} />
+        <CoutureTreeBows busRef={busRef} theme={theme} />
         <Ornaments
           type="starLantern"
           count={12}
