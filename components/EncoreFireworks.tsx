@@ -1409,6 +1409,7 @@ export const EncoreFireworks: React.FC<EncoreFireworksProps> = ({ busRef, theme 
   const slotAgesRef = useRef<Float32Array>(new Float32Array(BURST_SLOTS));
   const slotLaunchDursRef = useRef<Float32Array>(new Float32Array(BURST_SLOTS).fill(0.50));
   const slotBloomDursRef = useRef<Float32Array>(new Float32Array(BURST_SLOTS).fill(2.85));
+  const slotRollsRef = useRef<Float32Array>(new Float32Array(BURST_SLOTS));
 
   const ambientSeqCursorRef = useRef(0);
   const sectorCursorRef = useRef(0);
@@ -1822,6 +1823,19 @@ export const EncoreFireworks: React.FC<EncoreFireworksProps> = ({ busRef, theme 
           }
         }
 
+        // Guard 3: Left Mid-Waist Deep-Sky Typography Clearance
+        // Keep left-flank fireworks & drooping willow/horsetail trails cleanly above the lowered
+        // "Happy New Year + 2027 Countdown" zone (ndc_x in [-0.82, -0.27], ndc_y in [+0.05, +0.23])
+        _ndcTmp.copy(_originTmp).project(camera);
+        if (_ndcTmp.x > -0.94 && _ndcTmp.x < -0.18 && _ndcTmp.y < 0.50) {
+          for (let lift = 0; lift < 7; lift++) {
+            apexY += 1.75;
+            _originTmp.y = apexY;
+            _ndcTmp.copy(_originTmp).project(camera);
+            if (_ndcTmp.y >= 0.50) break;
+          }
+        }
+
         // Keep visible blooms gracefully framed below the top viewport edge so canopies don't clip
         _ndcTmp.copy(_originTmp).project(camera);
         if (_ndcTmp.y > 0.78) {
@@ -1857,6 +1871,48 @@ export const EncoreFireworks: React.FC<EncoreFireworksProps> = ({ busRef, theme 
     return oldestSlot >= 0 ? oldestSlot : null;
   };
 
+  const pickShootingStarAzimuth = (): number => {
+    const camBackAz = Math.atan2(camera.position.z, camera.position.x) + Math.PI;
+    return Math.random() < 0.72
+      ? camBackAz + (Math.random() - 0.5) * 3.6
+      : Math.random() * Math.PI * 2;
+  };
+
+  /**
+   * Aligns a firework slot's 3D tangent basis (uRights[slot], uUps[slot]) to face the active camera
+   * from its 3D sky origin. Called at launch and locked one final time at the exact detonation instant
+   * (curAge crossing LAUNCH_SPLIT), then strictly frozen throughout the bloom so '2027' and motif shells
+   * remain anchored in real 3D night-sky space with authentic perspective parallax as the space rotates.
+   */
+  const orientSlotBasisToCamera = (slot: number): void => {
+    const origin = sharedUniforms.origins[slot];
+    _fwdTmp.copy(camera.position).sub(origin).normalize();
+    _rightTmp.crossVectors(_worldUp, _fwdTmp);
+    if (_rightTmp.lengthSq() < 0.001) {
+      _rightTmp.set(1, 0, 0);
+    } else {
+      _rightTmp.normalize();
+    }
+    _upTmp.crossVectors(_fwdTmp, _rightTmp).normalize();
+
+    const roll = slotRollsRef.current[slot];
+    if (Math.abs(roll) > 1e-5) {
+      const c = Math.cos(roll);
+      const s = Math.sin(roll);
+      const rx = _rightTmp.x * c + _upTmp.x * s;
+      const ry = _rightTmp.y * c + _upTmp.y * s;
+      const rz = _rightTmp.z * c + _upTmp.z * s;
+      const ux = -_rightTmp.x * s + _upTmp.x * c;
+      const uy = -_rightTmp.y * s + _upTmp.y * c;
+      const uz = -_rightTmp.z * s + _upTmp.z * c;
+      _rightTmp.set(rx, ry, rz).normalize();
+      _upTmp.set(ux, uy, uz).normalize();
+    }
+
+    sharedUniforms.rights[slot].copy(_rightTmp);
+    sharedUniforms.ups[slot].copy(_upTmp);
+  };
+
   const triggerShootingStar = () => {
     const meteors = meteorsRef.current;
     for (let i = 0; i < meteors.length; i++) {
@@ -1865,7 +1921,7 @@ export const EncoreFireworks: React.FC<EncoreFireworksProps> = ({ busRef, theme 
         m.active = true;
         m.age = 0;
         m.duration = 0.85 + Math.random() * 0.4;
-        const az = Math.random() * Math.PI * 2;
+        const az = pickShootingStarAzimuth();
         const dist = 42 + Math.random() * 14;
         const startY = 17.5 + Math.random() * 8.5;
         m.start.set(Math.cos(az) * dist, startY, Math.sin(az) * dist);
@@ -1950,33 +2006,9 @@ export const EncoreFireworks: React.FC<EncoreFireworksProps> = ({ busRef, theme 
     );
     sharedUniforms.launchStarts[slot].copy(_launchStartTmp);
 
-    // Orient tangent basis toward active camera so '2027', 3D Double Heart, Pinwheel & Saturn rings
-    // read upright and crystal-clear from any 360-degree OrbitControls viewing angle
-    _fwdTmp.copy(camera.position).sub(_originTmp).normalize();
-    _rightTmp.crossVectors(_worldUp, _fwdTmp);
-    if (_rightTmp.lengthSq() < 0.001) {
-      _rightTmp.set(1, 0, 0);
-    } else {
-      _rightTmp.normalize();
-    }
-    _upTmp.crossVectors(_fwdTmp, _rightTmp).normalize();
-
-    if (!is2027) {
-      const slightRoll = (Math.random() - 0.5) * 0.22;
-      const c = Math.cos(slightRoll);
-      const s = Math.sin(slightRoll);
-      const rx = _rightTmp.x * c + _upTmp.x * s;
-      const ry = _rightTmp.y * c + _upTmp.y * s;
-      const rz = _rightTmp.z * c + _upTmp.z * s;
-      const ux = -_rightTmp.x * s + _upTmp.x * c;
-      const uy = -_rightTmp.y * s + _upTmp.y * c;
-      const uz = -_rightTmp.z * s + _upTmp.z * c;
-      _rightTmp.set(rx, ry, rz).normalize();
-      _upTmp.set(ux, uy, uz).normalize();
-    }
-
-    sharedUniforms.rights[slot].copy(_rightTmp);
-    sharedUniforms.ups[slot].copy(_upTmp);
+    // Sample roll (0 for '2027' so digits read dead-level upright) and orient toward active camera
+    slotRollsRef.current[slot] = is2027 ? 0 : (Math.random() - 0.5) * 0.22;
+    orientSlotBasisToCamera(slot);
 
     const pairs = getThemeFireworkPairs(theme);
     let pairIdx = Math.floor(Math.random() * pairs.length);
@@ -2282,7 +2314,13 @@ export const EncoreFireworks: React.FC<EncoreFireworksProps> = ({ busRef, theme 
       if (curAge > 0) {
         if (curAge < LAUNCH_SPLIT) {
           const launchRate = LAUNCH_SPLIT / Math.max(0.22, slotLaunchDursRef.current[i]);
-          slotAgesRef.current[i] = curAge + dt * launchRate;
+          const nextAge = curAge + dt * launchRate;
+          if (nextAge >= LAUNCH_SPLIT) {
+            // Lock 3D basis facing the current live camera at the exact instant of shell detonation;
+            // afterwards it stays anchored in real 3D sky space as the scene rotates!
+            orientSlotBasisToCamera(i);
+          }
+          slotAgesRef.current[i] = nextAge;
         } else {
           const bloomRate = (1.0 - LAUNCH_SPLIT) / Math.max(1.5, slotBloomDursRef.current[i]);
           slotAgesRef.current[i] = curAge + dt * bloomRate;
@@ -2309,7 +2347,7 @@ export const EncoreFireworks: React.FC<EncoreFireworksProps> = ({ busRef, theme 
           m.active = true;
           m.age = 0;
           m.duration = 0.95 + Math.random() * 0.45;
-          const az = Math.random() * Math.PI * 2;
+          const az = pickShootingStarAzimuth();
           const dist = 42 + Math.random() * 14;
           const startY = 17 + Math.random() * 9;
           m.start.set(Math.cos(az) * dist, startY, Math.sin(az) * dist);

@@ -20,6 +20,7 @@ import { SpiralGrowthComet } from './SpiralGrowthComet';
 import { IcePedestal } from './IcePedestal';
 import { Snowfall } from './Snowfall';
 import { EncoreFireworks } from './EncoreFireworks';
+import { SkyCountdownBackdrop } from './SkyCountdownBackdrop';
 
 interface SceneStageProps {
   busRef: React.MutableRefObject<AnimationBus>;
@@ -31,6 +32,9 @@ interface SceneStageProps {
 
 const _bgColor = new THREE.Color();
 const _fogColor = new THREE.Color();
+const _defaultOrbitTarget = new THREE.Vector3(0, 0.45, 0);
+const _camOffset = new THREE.Vector3();
+const _worldUpAxis = new THREE.Vector3(0, 1, 0);
 
 // Smooth cubic ease-in-out for the 3.8s opening spiral-comet tree growth ritual
 const easeInOutCubic = (x: number): number =>
@@ -73,28 +77,28 @@ const StudioAtmosphere: React.FC<{ theme: TreeThemeConfig }> = ({ theme }) => {
   return null;
 };
 
-export const SceneStage: React.FC<SceneStageProps> = ({
+interface StageFrameDirectorProps {
+  busRef: React.MutableRefObject<AnimationBus>;
+  controlsRef: React.MutableRefObject<OrbitControlsImpl | null>;
+  treeGroupRef: React.MutableRefObject<THREE.Group | null>;
+  coreLightRef: React.MutableRefObject<THREE.PointLight | null>;
+}
+
+/**
+ * Mounted as the first sibling right after OrbitControls so unified 360° camera orbit,
+ * opening growth ritual, and audio reactivity execute BEFORE SkyCountdownBackdrop,
+ * EncoreFireworks, CrystalStarTopper, and Polaroids read camera matrices in the same frame.
+ */
+const StageFrameDirector: React.FC<StageFrameDirectorProps> = ({
   busRef,
-  theme,
-  photos,
-  isSoftwareGl,
-  onSelectPhoto,
+  controlsRef,
+  treeGroupRef,
+  coreLightRef,
 }) => {
-  const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const treeGroupRef = useRef<THREE.Group>(null);
-  const coreLightRef = useRef<THREE.PointLight>(null);
   const swipeInertiaRef = useRef(0);
   const lastStableTargetRef = useRef(1);
-
-  // Opening spiral-comet growth clock (~3.85s ritual after a 0.25s star-sea prelude)
   const introTimerRef = useRef(0);
   const lastReplayNonceRef = useRef(0);
-
-  // 60,000-particle pure translucent diamond-dust 5.2-turn spiral ribbon tree
-  const foliageData = useMemo(
-    () => generateTreeData(isSoftwareGl ? 28000 : 60000),
-    [isSoftwareGl]
-  );
 
   useFrame((state, delta) => {
     const bus = busRef.current;
@@ -154,78 +158,108 @@ export const SceneStage: React.FC<SceneStageProps> = ({
     const dampLambda = target < bus.progress ? 4.4 : 2.2;
     bus.progress = THREE.MathUtils.damp(bus.progress, target, dampLambda, dt);
 
-    // 2. Direct-follow palm-swipe rotation + silky inertial flick glide
-    if (treeGroupRef.current) {
-      const pendingDx = bus.handPendingDeltaX;
-      bus.handPendingDeltaX = 0;
-
-      if (isPhotoZoomActive) {
-        swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 9.0, dt);
-      } else {
-        // Gentle damping when hovering a photo target so aiming stays steady before pinching
-        const steerGain = bus.gestureHoveredIndex !== null ? 1.35 : 3.65;
-        if (bus.handDetected && Math.abs(pendingDx) > 0) {
-          treeGroupRef.current.rotation.y += THREE.MathUtils.clamp(
-            pendingDx * steerGain,
-            -0.38,
-            0.38
-          );
-        }
-
-        if (bus.handDetected && bus.gestureHoveredIndex === null && Math.abs(bus.handVelocityX) > 0.45) {
-          const impulse = THREE.MathUtils.clamp(bus.handVelocityX * 2.05, -4.8, 4.8);
-          swipeInertiaRef.current = THREE.MathUtils.lerp(swipeInertiaRef.current, impulse, 0.34);
-        }
-
-        if (Math.abs(swipeInertiaRef.current) > 0.002) {
-          treeGroupRef.current.rotation.y += swipeInertiaRef.current * dt;
-          swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 2.35, dt);
-        } else {
-          swipeInertiaRef.current = 0;
-        }
-
-        const idleSpeed =
-          bus.autoRotate &&
-          !bus.hoveredPhotoId &&
-          !bus.handDetected &&
-          Math.abs(swipeInertiaRef.current) < 0.08
-            ? 0.12
-            : 0;
-        treeGroupRef.current.rotation.y += idleSpeed * dt;
-      }
+    // Keep hero tree anchored in world space so the entire 3D universe orbits as one unified space
+    if (treeGroupRef.current && treeGroupRef.current.rotation.y !== 0) {
+      treeGroupRef.current.rotation.y = 0;
     }
 
-    // 3. Subtle camera elevation parallax when hand is raised/lowered (paused during 3D photo close-up)
-    if (bus.handDetected && !isPhotoZoomActive && !bus.userOrbiting && controlsRef.current) {
-      const desiredY = 3.6 + bus.handPosition.y * 3.8;
-      state.camera.position.y = THREE.MathUtils.damp(state.camera.position.y, desiredY, 2.5, dt);
-      controlsRef.current.update();
+    // 2. Unified 360° Full-Space Camera Orbit (Idle Auto-Rotate + Direct Palm-Swipe + Inertial Flick Glide)
+    const pendingDx = bus.handPendingDeltaX;
+    bus.handPendingDeltaX = 0;
+
+    let deltaYaw = 0;
+
+    if (isPhotoZoomActive || bus.userOrbiting || bus.lightboxOpen) {
+      swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 9.0, dt);
+    } else {
+      const steerGain = bus.gestureHoveredIndex !== null ? 1.35 : 3.65;
+      if (bus.handDetected && Math.abs(pendingDx) > 0) {
+        deltaYaw += THREE.MathUtils.clamp(pendingDx * steerGain, -0.38, 0.38);
+      }
+
+      if (
+        bus.handDetected &&
+        bus.gestureHoveredIndex === null &&
+        Math.abs(bus.handVelocityX) > 0.45
+      ) {
+        const impulse = THREE.MathUtils.clamp(bus.handVelocityX * 2.05, -4.8, 4.8);
+        swipeInertiaRef.current = THREE.MathUtils.lerp(swipeInertiaRef.current, impulse, 0.34);
+      }
+
+      if (Math.abs(swipeInertiaRef.current) > 0.002) {
+        deltaYaw += swipeInertiaRef.current * dt;
+        swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 2.35, dt);
+      } else {
+        swipeInertiaRef.current = 0;
+      }
+
+      const idleSpeed =
+        bus.autoRotate &&
+        !bus.hoveredPhotoId &&
+        !bus.handDetected &&
+        Math.abs(swipeInertiaRef.current) < 0.08
+          ? 0.12
+          : 0;
+      deltaYaw += idleSpeed * dt;
+    }
+
+    // 3. Apply unified horizontal full-space orbit & subtle hand vertical elevation parallax
+    const applyHandElevation =
+      bus.handDetected && !isPhotoZoomActive && !bus.userOrbiting && !bus.lightboxOpen;
+    const applyHorizontalOrbit = Math.abs(deltaYaw) > 1e-7 && !bus.userOrbiting;
+
+    if (applyHorizontalOrbit || applyHandElevation) {
+      const orbitTarget = controlsRef.current ? controlsRef.current.target : _defaultOrbitTarget;
+      _camOffset.subVectors(state.camera.position, orbitTarget);
+
+      if (applyHorizontalOrbit) {
+        _camOffset.applyAxisAngle(_worldUpAxis, -deltaYaw);
+      }
+
+      if (applyHandElevation) {
+        const radius = Math.max(8.5, _camOffset.length());
+        const desiredOffsetY = THREE.MathUtils.clamp(
+          (3.15 + bus.handPosition.y * 3.8) * (radius / 23.41),
+          -radius * 0.08,
+          radius * 0.72
+        );
+        const nextY = THREE.MathUtils.damp(_camOffset.y, desiredOffsetY, 2.5, dt);
+        const horizSq = Math.max(0.001, radius * radius - nextY * nextY);
+        const curHoriz = Math.max(0.001, Math.hypot(_camOffset.x, _camOffset.z));
+        const horizScale = Math.sqrt(horizSq) / curHoriz;
+        _camOffset.x *= horizScale;
+        _camOffset.y = nextY;
+        _camOffset.z *= horizScale;
+      }
+
+      state.camera.position.copy(orbitTarget).add(_camOffset);
+      state.camera.lookAt(orbitTarget);
+      state.camera.updateMatrixWorld();
     }
   });
 
+  return null;
+};
+
+export const SceneStage: React.FC<SceneStageProps> = ({
+  busRef,
+  theme,
+  photos,
+  isSoftwareGl,
+  onSelectPhoto,
+}) => {
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const treeGroupRef = useRef<THREE.Group>(null);
+  const coreLightRef = useRef<THREE.PointLight>(null);
+
+  // 60,000-particle pure translucent diamond-dust 5.2-turn spiral ribbon tree
+  const foliageData = useMemo(
+    () => generateTreeData(isSoftwareGl ? 28000 : 60000),
+    [isSoftwareGl]
+  );
+
   return (
     <>
-      <StudioAtmosphere theme={theme} />
-
-      {/* 1. Obsidian Cosmos + Subtle Northern Aurora Curtains + Distant Alpine Horizon */}
-      <ConcertBackdrop busRef={busRef} theme={theme} />
-
-      {/* 2. Classic Music-Synced 3-Band Distant Champagne & Rose Fireworks */}
-      <EncoreFireworks busRef={busRef} theme={theme} />
-
-      {/* 3. Low-Key Gallery Lighting Rig */}
-      <hemisphereLight args={[theme.scene.hemiSky, theme.scene.hemiGround, 0.56]} />
-      <directionalLight position={[12, 18, 14]} intensity={1.15} color={theme.scene.keyLightColor} />
-      <directionalLight position={[-15, 11, -12]} intensity={0.85} color={theme.scene.rimLightColor} />
-      <pointLight
-        ref={coreLightRef}
-        position={[0, 1.4, 0]}
-        intensity={2.1}
-        color={theme.scene.coreLightColor}
-        distance={15}
-        decay={2}
-      />
-
       {/* Interactive 360° Orbit Controls */}
       <OrbitControls
         ref={controlsRef}
@@ -246,6 +280,38 @@ export const SceneStage: React.FC<SceneStageProps> = ({
         onEnd={() => {
           busRef.current.userOrbiting = false;
         }}
+      />
+
+      {/* 0. Unified 360° Full-Space Camera Orbit & Audio/Morph Frame Director (executes before visual layers) */}
+      <StageFrameDirector
+        busRef={busRef}
+        controlsRef={controlsRef}
+        treeGroupRef={treeGroupRef}
+        coreLightRef={coreLightRef}
+      />
+
+      <StudioAtmosphere theme={theme} />
+
+      {/* 1. Obsidian Cosmos + Subtle Northern Aurora Curtains + Distant Alpine Horizon */}
+      <ConcertBackdrop busRef={busRef} theme={theme} />
+
+      {/* 1b. Deep-Sky Camera-Facing "Happy New Year" + Live 2027 Seconds Countdown (behind fireworks & tree) */}
+      <SkyCountdownBackdrop busRef={busRef} theme={theme} />
+
+      {/* 2. Classic Music-Synced 3-Band Distant Champagne & Rose Fireworks */}
+      <EncoreFireworks busRef={busRef} theme={theme} />
+
+      {/* 3. Low-Key Gallery Lighting Rig */}
+      <hemisphereLight args={[theme.scene.hemiSky, theme.scene.hemiGround, 0.56]} />
+      <directionalLight position={[12, 18, 14]} intensity={1.15} color={theme.scene.keyLightColor} />
+      <directionalLight position={[-15, 11, -12]} intensity={0.85} color={theme.scene.rimLightColor} />
+      <pointLight
+        ref={coreLightRef}
+        position={[0, 1.4, 0]}
+        intensity={2.1}
+        color={theme.scene.coreLightColor}
+        distance={15}
+        decay={2}
       />
 
       {/* 4. Translucent 60k Spiral Tree + Flowing Golden Organza Ribbons + Floating Charms + Base Crystal Star Lanterns + Polaroids */}

@@ -597,24 +597,6 @@ export default function App() {
       {/* Spatial Hand Star Aiming Cursor (only visible while hand is actively tracked) */}
       <GestureAimCursor busRef={busRef} theme={theme} />
 
-      {/* Minimalist Couture Italic Serif Masthead (fades out cleanly in Zen mode) */}
-      <div
-        className={`fixed top-7 left-8 z-20 pointer-events-none select-none transition-opacity duration-500 ${
-          dockCollapsed ? 'opacity-0' : 'opacity-90'
-        }`}
-      >
-        <h1
-          className="text-2xl md:text-[31px] italic font-normal tracking-[0.06em] leading-tight whitespace-nowrap"
-          style={{
-            color: theme.ui.titleColor,
-            fontFamily: '"Playfair Display", Georgia, serif',
-            textShadow: '0 2px 18px rgba(244, 218, 178, 0.16)',
-          }}
-        >
-          Happy New Year
-        </h1>
-      </div>
-
       {/* Inline Transient Notification Toast */}
       {notice && (
         <div className="fixed top-6 left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[90vw]">
