@@ -31,14 +31,10 @@ export interface PhotoItem {
 
 export interface HandGestureState {
   detected: boolean;
+  handCount: number;
   isOpen: boolean;
-  isPinching: boolean;
-  isPointing: boolean;
-  swipeVelocityX?: number;
+  isDualIndexTouching: boolean;
   focusedPhotoIndex?: number | null;
-  hoveredPhotoIndex?: number | null;
-  handPosition: { x: number; y: number };
-  aimPosition: { x: number; y: number };
   opennessRatio?: number;
 }
 
@@ -53,17 +49,9 @@ export interface AnimationBus {
   manualExploded: boolean;
   pointerHoldExplode: boolean;
   handDetected: boolean;
-  handOpen: boolean;
-  handPinching: boolean; // Thumb + index pinch -> grab & zoom aimed Polaroid
-  handPinchStrength: number; // 0..1 continuous thumb-index proximity for cursor feedback
-  handPointing: boolean; // Legacy/fallback single index finger state
-  handPosition: { x: number; y: number }; // Mirrored palm center (-1..1)
-  handAimPos: { x: number; y: number }; // Mirrored thumb-index midpoint NDC (-1..1) for spatial aiming
-  handPendingDeltaX: number; // Accumulated horizontal palm delta consumed inside useFrame
-  handVelocityX: number; // Smoothed horizontal swipe velocity (normalized units/sec)
-  handSwipeDir: -1 | 0 | 1; // One-shot left/right flick event for photo switching
-  gestureHoveredIndex: number | null; // Polaroid pre-selected under hand aiming cursor
-  gestureFocusedIndex: number | null; // Active 3D pinched/zoomed Polaroid index
+  handOpen: boolean; // True when open palm scatters the nebula (held true during dual-index touch)
+  dualIndexTouching: boolean; // True when two hands' index fingertips touch head-to-head in scattered mode
+  gestureFocusedIndex: number | null; // Active 3D sequentially zoomed Polaroid index
   lightboxOpen: boolean; // Suspends 3D gesture focus when fullscreen lightbox is open
   autoRotate: boolean;
   userOrbiting: boolean;

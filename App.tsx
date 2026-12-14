@@ -7,7 +7,6 @@ import { Upload } from 'lucide-react';
 import { SceneStage } from './components/SceneStage';
 import { ControlDock } from './components/ControlDock';
 import { PhotoLightbox } from './components/PhotoLightbox';
-import { GestureAimCursor } from './components/GestureAimCursor';
 import { gestureService } from './services/gestureService';
 import { frozenAudioService } from './services/audioService';
 import {
@@ -69,14 +68,10 @@ export default function App() {
   const [cameraLoading, setCameraLoading] = useState(false);
   const [gestureUi, setGestureUi] = useState<HandGestureState>({
     detected: false,
+    handCount: 0,
     isOpen: false,
-    isPinching: false,
-    isPointing: false,
-    swipeVelocityX: 0,
+    isDualIndexTouching: false,
     focusedPhotoIndex: null,
-    hoveredPhotoIndex: null,
-    handPosition: { x: 0, y: 0 },
-    aimPosition: { x: 0, y: 0 },
   });
 
   // Shared 60fps animation & audio reactivity bus (mutated in-place, zero React re-renders)
@@ -89,15 +84,7 @@ export default function App() {
     pointerHoldExplode: false,
     handDetected: false,
     handOpen: false,
-    handPinching: false,
-    handPinchStrength: 0,
-    handPointing: false,
-    handPosition: { x: 0, y: 0 },
-    handAimPos: { x: 0, y: 0 },
-    handPendingDeltaX: 0,
-    handVelocityX: 0,
-    handSwipeDir: 0,
-    gestureHoveredIndex: null,
+    dualIndexTouching: false,
     gestureFocusedIndex: null,
     lightboxOpen: false,
     autoRotate: true,
@@ -137,7 +124,6 @@ export default function App() {
     const isOpen = activePhotoIndex !== null;
     busRef.current.lightboxOpen = isOpen;
     if (isOpen) {
-      busRef.current.gestureHoveredIndex = null;
       busRef.current.gestureFocusedIndex = null;
     }
   }, [activePhotoIndex]);
@@ -336,24 +322,14 @@ export default function App() {
     setCameraLoading(false);
     busRef.current.handDetected = false;
     busRef.current.handOpen = false;
-    busRef.current.handPinching = false;
-    busRef.current.handPinchStrength = 0;
-    busRef.current.handPointing = false;
-    busRef.current.handPendingDeltaX = 0;
-    busRef.current.handVelocityX = 0;
-    busRef.current.handSwipeDir = 0;
-    busRef.current.gestureHoveredIndex = null;
+    busRef.current.dualIndexTouching = false;
     busRef.current.gestureFocusedIndex = null;
     setGestureUi({
       detected: false,
+      handCount: 0,
       isOpen: false,
-      isPinching: false,
-      isPointing: false,
-      swipeVelocityX: 0,
+      isDualIndexTouching: false,
       focusedPhotoIndex: null,
-      hoveredPhotoIndex: null,
-      handPosition: { x: 0, y: 0 },
-      aimPosition: { x: 0, y: 0 },
     });
   }, []);
 
@@ -375,7 +351,7 @@ export default function App() {
         setCameraActive(true);
         setCameraLoading(false);
         if (!isAutoStart) {
-          showNotice('手势已开启：张掌散开星云 · 移动星芒光标瞄准照片并捏合抓取 · 松手放回 · 握拳聚树');
+          showNotice('手势已开启：张掌散开星云 · 双手食指相触自动依次展示照片 · 握拳聚树');
         }
 
         let lastUiSync = 0;
@@ -390,21 +366,17 @@ export default function App() {
             if (result) {
               busRef.current.handDetected = true;
               busRef.current.handOpen = result.isOpen;
-              busRef.current.handPinching = result.isPinching;
-              busRef.current.handPinchStrength = result.pinchStrength;
-              busRef.current.handPointing = result.isPointing;
-              busRef.current.handPosition = result.position;
-              busRef.current.handAimPos = result.aimPosition;
-              busRef.current.handPendingDeltaX += result.deltaX;
-              busRef.current.handVelocityX = result.velocityX;
-              if (result.swipeDir !== 0) {
-                busRef.current.handSwipeDir = result.swipeDir;
+              busRef.current.dualIndexTouching = result.isDualIndexTouching;
+
+              // If user explicitly makes a closed fist while manualExploded was on, sync UI toggle cleanly
+              if (!result.isOpen && !result.isDualIndexTouching && busRef.current.manualExploded) {
+                busRef.current.manualExploded = false;
+                setIsExploded(false);
               }
 
               if (
                 busRef.current.growthProgress >= 0.92 &&
-                !result.isPinching &&
-                !result.isPointing &&
+                !result.isDualIndexTouching &&
                 result.isOpen !== lastHandOpenRef.current
               ) {
                 lastHandOpenRef.current = result.isOpen;
@@ -420,36 +392,26 @@ export default function App() {
                 lastUiSync = now;
                 setGestureUi({
                   detected: true,
+                  handCount: result.handCount,
                   isOpen: result.isOpen,
-                  isPinching: result.isPinching,
-                  isPointing: result.isPointing,
-                  swipeVelocityX: result.velocityX,
+                  isDualIndexTouching: result.isDualIndexTouching,
                   focusedPhotoIndex: busRef.current.gestureFocusedIndex,
-                  hoveredPhotoIndex: busRef.current.gestureHoveredIndex,
-                  handPosition: result.position,
-                  aimPosition: result.aimPosition,
                   opennessRatio: result.opennessRatio,
                 });
               }
             } else {
               busRef.current.handDetected = false;
-              busRef.current.handPinching = false;
-              busRef.current.handPinchStrength = 0;
-              busRef.current.handPointing = false;
-              busRef.current.handVelocityX = 0;
-              busRef.current.handSwipeDir = 0;
+              busRef.current.dualIndexTouching = false;
               if (now - lastUiSync > 220) {
                 lastUiSync = now;
                 setGestureUi((prev) =>
-                  prev.detected || prev.isPinching || prev.focusedPhotoIndex !== null
+                  prev.detected || prev.isDualIndexTouching || prev.focusedPhotoIndex !== null
                     ? {
                         ...prev,
                         detected: false,
-                        isPinching: false,
-                        isPointing: false,
-                        swipeVelocityX: 0,
+                        handCount: 0,
+                        isDualIndexTouching: false,
                         focusedPhotoIndex: null,
-                        hoveredPhotoIndex: null,
                       }
                     : prev
                 );
@@ -593,9 +555,6 @@ export default function App() {
           </button>
         </div>
       )}
-
-      {/* Spatial Hand Star Aiming Cursor (only visible while hand is actively tracked) */}
-      <GestureAimCursor busRef={busRef} theme={theme} />
 
       {/* Inline Transient Notification Toast */}
       {notice && (

@@ -95,8 +95,6 @@ const StageFrameDirector: React.FC<StageFrameDirectorProps> = ({
   treeGroupRef,
   coreLightRef,
 }) => {
-  const swipeInertiaRef = useRef(0);
-  const lastStableTargetRef = useRef(1);
   const introTimerRef = useRef(0);
   const lastReplayNonceRef = useRef(0);
 
@@ -110,7 +108,6 @@ const StageFrameDirector: React.FC<StageFrameDirectorProps> = ({
       introTimerRef.current = 0;
       bus.growthProgress = 0;
       bus.progress = 1;
-      lastStableTargetRef.current = 1;
     }
 
     if (bus.growthProgress < 1) {
@@ -118,9 +115,6 @@ const StageFrameDirector: React.FC<StageFrameDirectorProps> = ({
       const rawT = Math.max(0, Math.min(1, (introTimerRef.current - 0.22) / 3.65));
       bus.growthProgress = rawT >= 1 ? 1 : easeInOutCubic(rawT);
     }
-
-    const isPhotoZoomActive =
-      bus.handPinching || bus.handPointing || bus.gestureFocusedIndex !== null;
 
     // 0B. Real-time Multi-Band Audio Reactivity
     const metrics = frozenAudioService.sampleMetrics();
@@ -139,20 +133,15 @@ const StageFrameDirector: React.FC<StageFrameDirectorProps> = ({
         (2.1 + bus.audioBass * 1.6 + bus.audioEnergy * 0.8) * bus.growthProgress;
     }
 
-    // 1. Morph Progress (strictly frozen while pinching/inspecting a 3D photo so nebula NEVER collapses on pinch!)
-    let target = lastStableTargetRef.current;
+    // 1. Morph Progress: Open Palm scatters nebula (target = 0), Closed Fist reforms tree (target = 1).
+    // During Dual-Hand Index Touch in scattered mode, handOpen stays true so nebula stays scattered.
+    let target = bus.targetProgress;
     if (bus.growthProgress < 0.92) {
       target = 1;
-      lastStableTargetRef.current = 1;
-    } else if (!isPhotoZoomActive) {
-      if (bus.handDetected) {
-        target = bus.handOpen ? 0 : 1;
-      } else if (bus.manualExploded || bus.pointerHoldExplode) {
-        target = 0;
-      } else {
-        target = bus.targetProgress;
-      }
-      lastStableTargetRef.current = target;
+    } else if (bus.handDetected) {
+      target = bus.handOpen || (bus.manualExploded && bus.dualIndexTouching) ? 0 : 1;
+    } else if (bus.manualExploded || bus.pointerHoldExplode) {
+      target = 0;
     }
 
     const dampLambda = target < bus.progress ? 4.4 : 2.2;
@@ -163,75 +152,24 @@ const StageFrameDirector: React.FC<StageFrameDirectorProps> = ({
       treeGroupRef.current.rotation.y = 0;
     }
 
-    // 2. Unified 360° Full-Space Camera Orbit (Idle Auto-Rotate + Direct Palm-Swipe + Inertial Flick Glide)
-    const pendingDx = bus.handPendingDeltaX;
-    bus.handPendingDeltaX = 0;
+    // 2. Uninterrupted Uniform 360° Full-Space Auto-Rotation (0.12 rad/s):
+    // Identical constant speed across formed tree, scattered nebula, AND active sequential photo showcase!
+    const pauseForMouseHover =
+      Boolean(bus.hoveredPhotoId) &&
+      !bus.dualIndexTouching &&
+      bus.gestureFocusedIndex === null;
 
-    let deltaYaw = 0;
+    const shouldAutoOrbit =
+      bus.autoRotate &&
+      !bus.userOrbiting &&
+      !bus.lightboxOpen &&
+      !pauseForMouseHover;
 
-    if (isPhotoZoomActive || bus.userOrbiting || bus.lightboxOpen) {
-      swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 9.0, dt);
-    } else {
-      const steerGain = bus.gestureHoveredIndex !== null ? 1.35 : 3.65;
-      if (bus.handDetected && Math.abs(pendingDx) > 0) {
-        deltaYaw += THREE.MathUtils.clamp(pendingDx * steerGain, -0.38, 0.38);
-      }
-
-      if (
-        bus.handDetected &&
-        bus.gestureHoveredIndex === null &&
-        Math.abs(bus.handVelocityX) > 0.45
-      ) {
-        const impulse = THREE.MathUtils.clamp(bus.handVelocityX * 2.05, -4.8, 4.8);
-        swipeInertiaRef.current = THREE.MathUtils.lerp(swipeInertiaRef.current, impulse, 0.34);
-      }
-
-      if (Math.abs(swipeInertiaRef.current) > 0.002) {
-        deltaYaw += swipeInertiaRef.current * dt;
-        swipeInertiaRef.current = THREE.MathUtils.damp(swipeInertiaRef.current, 0, 2.35, dt);
-      } else {
-        swipeInertiaRef.current = 0;
-      }
-
-      const idleSpeed =
-        bus.autoRotate &&
-        !bus.hoveredPhotoId &&
-        !bus.handDetected &&
-        Math.abs(swipeInertiaRef.current) < 0.08
-          ? 0.12
-          : 0;
-      deltaYaw += idleSpeed * dt;
-    }
-
-    // 3. Apply unified horizontal full-space orbit & subtle hand vertical elevation parallax
-    const applyHandElevation =
-      bus.handDetected && !isPhotoZoomActive && !bus.userOrbiting && !bus.lightboxOpen;
-    const applyHorizontalOrbit = Math.abs(deltaYaw) > 1e-7 && !bus.userOrbiting;
-
-    if (applyHorizontalOrbit || applyHandElevation) {
+    if (shouldAutoOrbit) {
+      const deltaYaw = 0.12 * dt;
       const orbitTarget = controlsRef.current ? controlsRef.current.target : _defaultOrbitTarget;
       _camOffset.subVectors(state.camera.position, orbitTarget);
-
-      if (applyHorizontalOrbit) {
-        _camOffset.applyAxisAngle(_worldUpAxis, -deltaYaw);
-      }
-
-      if (applyHandElevation) {
-        const radius = Math.max(8.5, _camOffset.length());
-        const desiredOffsetY = THREE.MathUtils.clamp(
-          (3.15 + bus.handPosition.y * 3.8) * (radius / 23.41),
-          -radius * 0.08,
-          radius * 0.72
-        );
-        const nextY = THREE.MathUtils.damp(_camOffset.y, desiredOffsetY, 2.5, dt);
-        const horizSq = Math.max(0.001, radius * radius - nextY * nextY);
-        const curHoriz = Math.max(0.001, Math.hypot(_camOffset.x, _camOffset.z));
-        const horizScale = Math.sqrt(horizSq) / curHoriz;
-        _camOffset.x *= horizScale;
-        _camOffset.y = nextY;
-        _camOffset.z *= horizScale;
-      }
-
+      _camOffset.applyAxisAngle(_worldUpAxis, -deltaYaw);
       state.camera.position.copy(orbitTarget).add(_camOffset);
       state.camera.lookAt(orbitTarget);
       state.camera.updateMatrixWorld();

@@ -86,8 +86,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
         className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
         muted
         playsInline
-        width={320}
-        height={240}
+        width={480}
+        height={360}
       />
 
       {/* Whisper-Minimal Zen Mode Toggle */}
@@ -222,7 +222,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 ? 'bg-white/15 text-white'
                 : 'text-stone-200/85 hover:text-white hover:bg-white/8'
             }`}
-            title="开启或关闭空间手势（张掌绽放 · 微光瞄准 · 捏合抓图 · 握拳聚树）"
+            title="开启或关闭空间手势（张掌散开星云 · 双手食指相触自动依次展示照片 · 握拳聚树）"
           >
             {cameraActive ? (
               <CameraOff className="w-3.5 h-3.5" />

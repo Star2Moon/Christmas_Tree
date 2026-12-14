@@ -27,11 +27,7 @@ const _inspectQuat = new THREE.Quaternion();
 const _restQuat = new THREE.Quaternion();
 const _parentQuat = new THREE.Quaternion();
 const _heroLocalQuat = new THREE.Quaternion();
-const _worldPos = new THREE.Vector3();
-const _worldQuat = new THREE.Quaternion();
 const _cardNormal = new THREE.Vector3();
-const _toCam = new THREE.Vector3();
-const _ndc = new THREE.Vector3();
 
 let cachedHaloTex: THREE.CanvasTexture | null = null;
 const getFocusHaloTexture = (): THREE.CanvasTexture => {
@@ -70,12 +66,11 @@ interface SinglePolaroidProps {
   busRef: React.MutableRefObject<AnimationBus>;
   theme: TreeThemeConfig;
   maxAnisotropy: number;
-  registerGroup: (index: number, group: THREE.Group | null) => void;
   onSelect: (index: number) => void;
 }
 
 const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
-  ({ photo, placement, busRef, theme, maxAnisotropy, registerGroup, onSelect }) => {
+  ({ photo, placement, busRef, theme, maxAnisotropy, onSelect }) => {
     const groupRef = useRef<THREE.Group>(null);
     const photoMatRef = useRef<THREE.MeshBasicMaterial>(null);
     const haloMeshRef = useRef<THREE.Mesh>(null);
@@ -91,11 +86,6 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
       () => Math.max(0, Math.min(1, (placement.targetPos.y - TREE_BASE_Y) / TREE_HEIGHT)),
       [placement.targetPos.y]
     );
-
-    useEffect(() => {
-      registerGroup(placement.index, groupRef.current);
-      return () => registerGroup(placement.index, null);
-    }, [placement.index, registerGroup]);
 
     useEffect(() => {
       let cancelled = false;
@@ -149,13 +139,9 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
       const swayAmp = THREE.MathUtils.lerp(0.2, 0.04, eased);
       _basePos.y += Math.sin(t * 1.1 + placement.phase) * swayAmp;
 
-      // Pointer hover OR Spatial Hand Aiming highlight (Video 2 pre-pinch target feedback)
-      const isAimHovered =
-        bus.handDetected &&
-        bus.gestureHoveredIndex === placement.index &&
-        bus.gestureFocusedIndex === null &&
-        !bus.lightboxOpen;
-      const isHighlighted = (hoveredRef.current || isAimHovered) && bus.gestureFocusedIndex === null;
+      // Pointer hover highlight (disabled while automatic sequential gesture showcase is active)
+      const isHighlighted =
+        hoveredRef.current && !bus.dualIndexTouching && bus.gestureFocusedIndex === null;
 
       const targetHover = isHighlighted ? 1.26 : 1.0;
       hoverScaleRef.current = THREE.MathUtils.damp(hoverScaleRef.current, targetHover, 10, delta);
@@ -164,7 +150,7 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
 
       // 2. Orientation:
       // - On formed tree (eased = 1): tangential outward along cone mantle
-      // - In unleashed nebula (eased = 0): gently billboarded toward camera so ALL floating photos are readable & aimable!
+      // - In unleashed nebula (eased = 0): gently billboarded toward camera so all floating photos stay readable
       grp.parent.getWorldQuaternion(_parentQuat);
       _heroLocalQuat.copy(_parentQuat).invert().multiply(camera.quaternion);
 
@@ -185,19 +171,19 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
 
       _restQuat.copy(_chaosQuat).slerp(_treeQuat, eased);
 
-      // Subtle forward lift toward viewer when highlighted by pointer or hand aiming cursor
+      // Subtle forward lift toward viewer when highlighted by mouse pointer
       if (hoverScaleRef.current > 1.01) {
         const lift = (hoverScaleRef.current - 1.0) * 1.65;
         _cardNormal.set(0, 0, 1).applyQuaternion(_restQuat);
         _basePos.addScaledVector(_cardNormal, lift);
       }
 
-      // 3. Pinch-to-Grab 3D Fly-To-Camera Hero Showcase
+      // 3. Sequential Showcase 3D Fly-To-Camera Hero Zoom (keeps background scattered nebula rotating nonstop!)
       const isGestureFocused = bus.gestureFocusedIndex === placement.index && !bus.lightboxOpen;
       focusMixRef.current = THREE.MathUtils.damp(
         focusMixRef.current,
         isGestureFocused ? 1 : 0,
-        isGestureFocused ? 7.8 : 6.2,
+        isGestureFocused ? 8.6 : 7.8,
         delta
       );
 
@@ -207,7 +193,7 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
         _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
 
         const showcaseDist = 5.35;
-        const floatY = 0.2 + Math.sin(t * 1.55) * 0.03;
+        const floatY = 0.18 + Math.sin(t * 1.45) * 0.024;
         _heroWorldPos
           .copy(camera.position)
           .addScaledVector(_camFwd, showcaseDist)
@@ -215,12 +201,8 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
 
         grp.parent.worldToLocal(_heroWorldPos);
 
-        // Subtle tactile 3D tilt following pinched hand position
-        _inspectEuler.set(
-          -bus.handAimPos.y * 0.065,
-          bus.handAimPos.x * 0.085,
-          0
-        );
+        // Serene gallery poise directly facing the orbiting camera
+        _inspectEuler.set(0, Math.sin(t * 0.85) * 0.018, 0);
         _inspectQuat.setFromEuler(_inspectEuler);
         _heroLocalQuat.multiply(_inspectQuat);
 
@@ -242,17 +224,17 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
         grp.position.copy(_basePos);
         grp.quaternion.copy(_restQuat);
         grp.scale.setScalar(baseScale);
-        grp.renderOrder = isAimHovered ? 12 : 0;
+        grp.renderOrder = 0;
 
         if (photoMatRef.current) {
           const neutralLuma = isHighlighted ? 1.0 : 0.92;
           photoMatRef.current.color.setRGB(neutralLuma, neutralLuma, neutralLuma);
         }
         if (haloMeshRef.current && haloMatRef.current) {
-          const aimGlow = (hoverScaleRef.current - 1.0) / 0.26;
-          if (aimGlow > 0.03) {
+          const hoverGlow = (hoverScaleRef.current - 1.0) / 0.26;
+          if (hoverGlow > 0.03) {
             haloMeshRef.current.visible = true;
-            haloMatRef.current.opacity = aimGlow * 0.36;
+            haloMatRef.current.opacity = hoverGlow * 0.36;
           } else {
             haloMeshRef.current.visible = false;
           }
@@ -263,7 +245,9 @@ const SinglePolaroid: React.FC<SinglePolaroidProps> = React.memo(
     const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
       e.stopPropagation();
       hoveredRef.current = true;
-      busRef.current.hoveredPhotoId = photo.id;
+      if (!busRef.current.dualIndexTouching && busRef.current.gestureFocusedIndex === null) {
+        busRef.current.hoveredPhotoId = photo.id;
+      }
       document.body.style.cursor = 'pointer';
     };
 
@@ -381,15 +365,28 @@ export const Polaroids: React.FC<PolaroidsProps> = ({
     [visiblePhotos.length]
   );
 
-  const cardGroupsRef = useRef<Array<THREE.Group | null>>([]);
+  // Sequential Dual-Index Showcase State Machine:
+  // Zoom & pause 2.0s (+ ~0.34s smooth fly-in) -> Return & hold shrunk 1.0s (+ ~0.36s smooth fly-back) -> Next photo
+  const showcaseRef = useRef<{
+    active: boolean;
+    phase: 'ZOOMED' | 'RESTING';
+    elapsed: number;
+    currentIndex: number;
+  }>({
+    active: false,
+    phase: 'ZOOMED',
+    elapsed: 0,
+    currentIndex: 0,
+  });
 
   useEffect(() => {
-    cardGroupsRef.current.length = visiblePhotos.length;
-    if (
-      busRef.current.gestureHoveredIndex !== null &&
-      busRef.current.gestureHoveredIndex >= visiblePhotos.length
-    ) {
-      busRef.current.gestureHoveredIndex = null;
+    if (visiblePhotos.length === 0) {
+      showcaseRef.current.currentIndex = 0;
+      busRef.current.gestureFocusedIndex = null;
+      return;
+    }
+    if (showcaseRef.current.currentIndex >= visiblePhotos.length) {
+      showcaseRef.current.currentIndex = 0;
     }
     if (
       busRef.current.gestureFocusedIndex !== null &&
@@ -399,91 +396,71 @@ export const Polaroids: React.FC<PolaroidsProps> = ({
     }
   }, [visiblePhotos.length, busRef]);
 
-  const registerGroup = useMemo(
-    () => (index: number, group: THREE.Group | null) => {
-      cardGroupsRef.current[index] = group;
-    },
-    []
-  );
-
-  // Orchestrate Video 2 Spatial Hand Aiming & Pinch-to-Grab Photo Inspection
-  useFrame(({ camera }) => {
+  useFrame((_, delta) => {
     const bus = busRef.current;
     const total = visiblePhotos.length;
+    const showcase = showcaseRef.current;
 
-    if (total === 0 || bus.lightboxOpen || bus.growthProgress < 0.35) {
-      bus.gestureHoveredIndex = null;
-      bus.gestureFocusedIndex = null;
-      return;
-    }
+    // Hard Premise: Photos can NEVER be gesture-zoomed when formed into a tree or on a closed fist.
+    // Gesture showcase is strictly gated to the scattered nebula state + Dual-Hand Index Fingertip Touch.
+    const isNebulaScattered =
+      bus.growthProgress >= 0.92 &&
+      bus.progress < 0.45 &&
+      (bus.handOpen || bus.manualExploded || bus.pointerHoldExplode);
 
-    if (!bus.handDetected) {
-      bus.gestureHoveredIndex = null;
-      bus.gestureFocusedIndex = null;
-      bus.handSwipeDir = 0;
-      return;
-    }
+    const canRunShowcase =
+      total > 0 &&
+      !bus.lightboxOpen &&
+      isNebulaScattered &&
+      bus.handDetected &&
+      bus.dualIndexTouching;
 
-    const grabActive = bus.handPinching || bus.handPointing;
-
-    // Helper: find best front-facing Polaroid closest to handAimPos in screen NDC
-    const findBestAimedCard = (maxRadius: number): number | null => {
-      let bestIdx: number | null = null;
-      let bestScore = maxRadius;
-
-      for (let i = 0; i < total; i++) {
-        const grp = cardGroupsRef.current[i];
-        if (!grp || !grp.visible) continue;
-
-        grp.getWorldPosition(_worldPos);
-        _ndc.copy(_worldPos).project(camera);
-        if (_ndc.z < -1 || _ndc.z > 1) continue;
-
-        // On formed tree, ignore cards facing away on the back side of the cone
-        if (bus.progress > 0.6) {
-          grp.getWorldQuaternion(_worldQuat);
-          _cardNormal.set(0, 0, 1).applyQuaternion(_worldQuat);
-          _toCam.subVectors(camera.position, _worldPos).normalize();
-          if (_cardNormal.dot(_toCam) < 0.08) continue;
+    if (!canRunShowcase) {
+      if (showcase.active) {
+        if (showcase.phase === 'ZOOMED' && total > 0) {
+          showcase.currentIndex = (showcase.currentIndex + 1) % total;
         }
-
-        const screenDist = Math.hypot(_ndc.x - bus.handAimPos.x, _ndc.y - bus.handAimPos.y);
-        const camDist = _worldPos.distanceTo(camera.position);
-        const score = screenDist + camDist * 0.006;
-
-        if (score < bestScore) {
-          bestScore = score;
-          bestIdx = i;
-        }
+        showcase.active = false;
+        showcase.phase = 'ZOOMED';
+        showcase.elapsed = 0;
       }
-
-      return bestIdx;
-    };
-
-    if (!grabActive) {
-      // 1. Free Spatial Aiming Mode: highlight the Polaroid under the hand star cursor
       bus.gestureFocusedIndex = null;
-      bus.gestureHoveredIndex = findBestAimedCard(0.42);
-    } else {
-      // 2. Pinch-to-Grab Mode: pull the aimed Polaroid smoothly to 3D hero center!
-      if (bus.gestureFocusedIndex === null) {
-        const targetIdx =
-          bus.gestureHoveredIndex !== null
-            ? bus.gestureHoveredIndex
-            : findBestAimedCard(Infinity) ?? 0;
+      return;
+    }
 
-        bus.gestureFocusedIndex = targetIdx;
-        bus.gestureHoveredIndex = targetIdx;
-        bus.handSwipeDir = 0;
-        frozenAudioService.playPhotoFocusChime();
-      } else if (bus.handSwipeDir !== 0) {
-        // Brisk left/right flick while holding pinch cycles to next/previous photo
-        const dir = bus.handSwipeDir;
-        bus.handSwipeDir = 0;
-        const step = dir < 0 ? 1 : -1;
-        const nextIdx = (bus.gestureFocusedIndex + step + total) % total;
-        bus.gestureFocusedIndex = nextIdx;
-        bus.gestureHoveredIndex = nextIdx;
+    const dt = Math.min(delta, 0.08);
+
+    // 0.34s smooth fly-in + full 2.00s stationary zoomed display = 2.34s
+    const ZOOM_HOLD_DURATION = 2.34;
+    // 0.36s smooth fly-back + full 1.00s stationary shrunk nebula pause = 1.36s
+    const SHRUNK_REST_DURATION = 1.36;
+
+    if (!showcase.active) {
+      showcase.active = true;
+      showcase.phase = 'ZOOMED';
+      showcase.elapsed = 0;
+      showcase.currentIndex = showcase.currentIndex % total;
+      bus.gestureFocusedIndex = showcase.currentIndex;
+      frozenAudioService.playPhotoFocusChime();
+      return;
+    }
+
+    showcase.elapsed += dt;
+
+    if (showcase.phase === 'ZOOMED') {
+      bus.gestureFocusedIndex = showcase.currentIndex;
+      if (showcase.elapsed >= ZOOM_HOLD_DURATION) {
+        showcase.phase = 'RESTING';
+        showcase.elapsed = 0;
+        showcase.currentIndex = (showcase.currentIndex + 1) % total;
+        bus.gestureFocusedIndex = null;
+      }
+    } else {
+      bus.gestureFocusedIndex = null;
+      if (showcase.elapsed >= SHRUNK_REST_DURATION) {
+        showcase.phase = 'ZOOMED';
+        showcase.elapsed = 0;
+        bus.gestureFocusedIndex = showcase.currentIndex;
         frozenAudioService.playPhotoFocusChime();
       }
     }
@@ -499,7 +476,6 @@ export const Polaroids: React.FC<PolaroidsProps> = ({
           busRef={busRef}
           theme={theme}
           maxAnisotropy={maxAnisotropy}
-          registerGroup={registerGroup}
           onSelect={onSelectPhoto}
         />
       ))}
